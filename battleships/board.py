@@ -1,7 +1,7 @@
 """Board state: ship placement, shot resolution and inspection helpers.
 
 A :class:`Board` owns one fixed-size ship and records every shot fired at it.
-It contains no input/output code and knows nothing about turns, which keeps
+It contains no input/output code and knows nothing about turns, making
 the rules reusable from any future CLI or graphical interface.
 """
 
@@ -30,6 +30,7 @@ from .models import (
     coerce_coordinate,
     column_index_to_label,
 )
+
 
 _WATER_SYMBOL = "."
 _SHIP_SYMBOL = "S"
