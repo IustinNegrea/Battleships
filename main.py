@@ -1,4 +1,4 @@
-"""Application entry point for the Phase 2 Tkinter interface."""
+"""Application entry point for the Phase 3 Tkinter interface."""
 
 from battleships.gui import run
 

@@ -1,8 +1,10 @@
-# Battleships — Phase 2: GUI scaffolding & ship placement
+# Battleships — Phase 3: Turn-based firing & feedback
 
 Proiect Python pentru jocul Battleships. Phase 1 oferă un model
-UI-agnostic pentru reguli, iar Phase 2 adaugă interfața Tkinter pentru
-plasarea interactivă și confidențială a navelor.
+UI-agnostic pentru reguli, Phase 2 adaugă interfața Tkinter pentru
+plasarea interactivă și confidențială a navelor, iar Phase 3 completează
+jocul cu tragerea pe rânduri, feedback imediat și blocarea celulelor
+deja lovite.
 
 ## Stare proiect
 
@@ -22,6 +24,15 @@ plasarea interactivă și confidențială a navelor.
   - [x] Validarea limitelor și a celulelor deja ocupate
   - [x] Table ascunse între jucători și după terminarea plasării
   - [x] Teste pentru fluxul de plasare
+- [x] Phase 3 — Turn-based firing & feedback
+  - [x] Manager de ture A ↔ B (`FiringSession`)
+  - [x] Tragere prin click pe tabla adversarului
+  - [x] Feedback imediat `HIT` / `MISS` și marcaje `X` / `O`
+  - [x] Celule lovite marcate permanent și blocate
+  - [x] Blocarea loviturilor duplicate și a celor din faza greșită
+  - [x] Zonă de status cu jucătorul activ și rezultatul loviturii
+  - [x] Tranziție `READY` între ture și ecran de câștigător
+  - [x] Teste pentru managerul de ture și fluxul de tragere
 
 ## Reguli și convenții
 
@@ -44,6 +55,9 @@ plasarea interactivă și confidențială a navelor.
 - Jocul este **turn-neutral**: nu memorează și nu impune un jucător activ.
   `fire(shooter, target)` validează trăgătorul și ținta, apoi trimite lovitura
   către tabla adversarului. UI-ul sau scriptul decide ordinea turelor.
+- Alternarea turelor A ↔ B și confirmarea `READY` sunt gestionate separat de
+  `FiringSession` (Phase 3), fără a schimba caracterul turn-neutral al
+  `BattleshipGame`.
 - Loviturile sunt permise doar după ce ambii jucători și-au plasat nava.
 - Când o navă este scufundată, jocul se încheie, `winner` întoarce numele
   celuilalt jucător, iar orice lovitură ulterioară ridică `GameOverError`.
@@ -70,14 +84,16 @@ assert coordinate == Coordinate(2, 1)
 assert coordinate.to_algebraic() == "B3"
 ```
 
-## Interfața grafică Phase 2
+## Interfața grafică (Phase 2 și Phase 3)
 
-Aplicația creează două grile `BoardGrid` de 10×10, câte una pentru fiecare
-jucător, dar afișează **doar tabla jucătorului activ**. Cealaltă rămâne
-ascunsă în fereastră până la momentul potrivit. Tabla activă este păstrată
-**pătrată** și centrată în spațiul disponibil: când fereastra trece între
-modul windowed și fullscreen se schimbă doar suprafața ocupată de tablă,
-celulele rămânând pătrate.
+Toate textele din interfață sunt în engleză. Aplicația creează două grile
+`BoardGrid` de 10×10, câte una pentru fiecare jucător, dar afișează **doar
+tabla jucătorului activ**. Cealaltă rămâne ascunsă în fereastră până la
+momentul potrivit. Tabla activă este păstrată **pătrată** și centrată în
+spațiul disponibil: când fereastra trece între modul windowed și fullscreen
+se schimbă doar suprafața ocupată de tablă, celulele rămânând pătrate.
+Ecranele de plasare și de tragere folosesc același spațiu superior, astfel
+încât tabla are aceeași dimensiune în toate fazele și după `Play again`.
 
 Paleta folosește fundalul maro foarte închis `#301909`, foaia antetului și a
 ecranelor în nuanța `#b3935d` și o textură subtilă de noise `#754d1c`.
@@ -85,12 +101,20 @@ Noise-ul este continuu: apare și pe fundalul ferestrei (ca puncte `#754d1c`
 pe `#301909`), pe antet și pe ecrane, inclusiv în spatele textelor și al
 coordonatelor tablei, care sunt desenate direct pe canvas. Colțurile
 antetului, ecranelor și butoanelor sunt discret rotunjite. Celulele goale
-sunt `#754d1c`, iar coordonatele tablei sunt mai mari, cu bold și în culoarea
-`#301909`. Celulele selectate pentru navă și nava plasată devin `#301909`,
-fără litere `S` afișate pe navă. Previzualizarea se actualizează doar pentru
-celulele care se schimbă, ca să nu pâlpâie la mișcarea mouse-ului. Ecranul
-final afișează doar titlul `Strategising Complete!` și butoanele de reluare
-sau închidere.
+sunt `#754d1c`, au colțuri ușor rotunjite și sunt desenate direct pe canvas.
+Coordonatele tablei sunt mai mari, cu bold și în culoarea `#301909`.
+Celulele selectate pentru navă și nava plasată devin `#301909`, fără litere
+`S` afișate pe navă. Previzualizarea se actualizează doar pentru celulele
+care se schimbă, ca să nu pâlpâie la mișcarea mouse-ului. Ecranul final
+afișează titlul `Strategising Complete!` și butoanele `Start firing`,
+`Restart placement` și `Close application`.
+
+În timpul tragerii, tabla adversarului este desenată cu navele ascunse.
+Ratările schimbă doar culoarea casetei în `#9a7a4f`, fără litere peste ea.
+Loviturile păstrează aceeași culoare de casetă ca ratările și primesc un
+`X` roșu mare (`#e53935`, cu contur închis `#4a0d08`) desenat peste casetă.
+Ambele rămân blocate pentru restul jocului. Zona de status de deasupra
+tablei arată a cui este tura și rezultatul imediat al loviturii.
 
 ### Cum se folosește
 
@@ -115,11 +139,30 @@ sau închidere.
    ecranul de tranziție afișează doar butonul **`Player B - READY`**.
 6. **Player B** apasă **`Player B - READY`** și își plasează nava la fel ca
    Player A, sub titlul `Player B: Place your ship`.
-7. După ce și Player B plasează nava, apasă **`Next Step`**. Ecranul final
-   afișează doar titlul `Strategising Complete!` și butoanele pentru reluarea
-   plasării sau închiderea aplicației.
+7. După ce și Player B plasează nava, apasă **`Next Step`**. Ecranul
+   `Strategising Complete!` afișează butoanele **`Start firing`**,
+   **`Restart placement`** și **`Close application`**.
+8. Apasă **`Start firing`**. Începe rândul lui **Player A**, care vede doar
+   tabla adversarului, cu navele ascunse. Zona de status afișează
+   `Player A's turn` și instrucțiunea de tragere.
+9. Apasă pe o celulă din tabla adversarului pentru a trage. Imediat:
+   - lovitura nimerită desenează un `X` roșu mare peste casetă;
+   - ratarea colorează caseta ca pe o lovitură (`#9a7a4f`), dar fără litere;
+   - celula rămâne marcată și este blocată pentru restul jocului;
+   - statusul afișează rezultatul, de exemplu
+     `Player A: HIT at E5! Press READY to continue.`.
+10. Tura trece automat la celălalt jucător. Acesta apasă butonul
+    **`Player B - READY`** (sau `Player A - READY`), care afișează tabla
+    adversarului pentru noua tură. Click-urile pe celule deja lovite sunt
+    ignorate, iar `FiringSession` respinge și loviturile duplicate sau cele
+    din faza greșită.
+11. Când toate celulele unei nave sunt lovite, ecranul afișează
+    `Player A wins!` sau `Player B wins!` împreună cu ultima lovitură și
+    butoanele **`Play again`** și **`Close`**. `Play again` resetează tot
+    jocul și revine la plasarea pentru Player A.
 
 Orice plasare invalidă este respinsă, iar starea tablei rămâne neschimbată.
+În timpul tragerii, o celulă deja lovită nu poate fi țintită din nou.
 
 ## Structura proiectului
 
@@ -132,13 +175,15 @@ Battleships/
 │   ├── board.py         # plasare, lovituri, verificări, randare text
 │   ├── game.py          # BattleshipGame: două table, reguli comune
 │   ├── placement.py     # fluxul UI-agnostic de plasare Phase 2
-│   └── gui.py           # fereastra Tkinter și grilele 10×10
+│   ├── firing.py        # managerul de ture Phase 3
+│   └── gui.py           # fereastra Tkinter, plasare și tragere
 ├── tests/
 │   ├── __init__.py
 │   ├── test_models.py
 │   ├── test_board.py
 │   ├── test_game.py
-│   └── test_placement.py
+│   ├── test_placement.py
+│   └── test_firing.py
 ├── main.py              # punctul de pornire pentru GUI
 ├── phase1_demo.py       # script funcțional mic, fără GUI
 ├── README.md
@@ -151,13 +196,13 @@ Din rădăcina proiectului (pe Windows, dacă `python` nu este în PATH, folose�
 `py`):
 
 ```powershell
-# Interfața grafică Phase 2
+# Interfața grafică Phase 3
 py main.py
 
 # Demonstrația Phase 1, fără GUI
 py phase1_demo.py
 
-# Toate testele unitare (92 de teste)
+# Toate testele unitare (103 teste)
 py -m unittest discover -v
 ```
 
@@ -249,11 +294,32 @@ Fazele sunt descrise de `PlacementPhase`: `PLACING`, `PLACED`, `HANDOFF`,
 `COMPLETE`. Codul din `placement.py` nu depinde de Tkinter, deci poate fi
 testat fără afișaj.
 
+### `FiringSession`
+
+- creează starea de tragere peste un joc cu ambele nave plasate și pornește
+  cu primul jucător (sau cu `starting_player`);
+- `fire(target)` — trage pe tabla adversarului, întoarce `ShotResult` și
+  trece imediat la celălalt jucător; după o lovitură câștigătoare faza devine
+  `GAME_OVER`;
+- `begin_turn()` — confirmă `READY` și pornește tura jucătorului activ;
+- proprietăți: `game`, `players`, `board_size`, `phase`, `active_player`,
+  `opponent`, `target_board`, `last_shot`, `shots_fired`, `winner`,
+  `is_firing`, `is_handoff`, `is_game_over`.
+
+Fazele sunt descrise de `FiringPhase`: `FIRING`, `HANDOFF`, `GAME_OVER`.
+`ShotOutcome` păstrează detalii despre ultima lovitură: `shooter`, `target`,
+`result`, `board_owner`, `next_player` (`None` după terminarea jocului).
+Loviturile duplicate, coordonatele invalide și acțiunile din faza greșită
+sunt respinse fără a modifica starea sesiunii. Codul din `firing.py` nu
+depinde de Tkinter.
+
 ### `battleships.gui`
 
-- `BoardGrid` — grila 10×10 cu butoane, previzualizare și culori de stare;
-- `BattleshipApp` — fereastra principală cu cele trei ecrane (plasare,
-  confidențialitate, finalizare);
+- `BoardGrid` — grila 10×10 cu celule rotunjite desenate pe canvas, `X` roșu
+  pentru lovituri, previzualizare și blocarea celulelor lovite
+  (`lock_shots`);
+- `BattleshipApp` — fereastra principală cu ecranele de plasare,
+  confidențialitate, finalizare și tragere;
 - `run()` — creează aplicația și pornește `mainloop()`.
 
 ## Excepții
@@ -265,7 +331,7 @@ Toate excepțiile specifice moștenesc `BattleshipError`:
 | `InvalidCoordinateError` | coordonată malformată sau în afara tablei |
 | `InvalidPlacementError` | navă care nu încape, orientare necunoscută, acțiune în faza greșită |
 | `ShipAlreadyPlacedError` | a doua navă pe aceeași tablă |
-| `InvalidShotError` | lovitură înainte ca ambele nave să fie plasate |
+| `InvalidShotError` | lovitură înainte de plasare, tragere în afara fazei `FIRING` sau `begin_turn()` fără `HANDOFF` |
 | `DuplicateShotError` | țintă deja lovită |
 | `GameOverError` | lovitură după terminarea jocului |
 | `UnknownPlayerError` | nume de jucător care nu aparține jocului |
@@ -285,7 +351,11 @@ necesare dependențe externe. Acoperă:
 - caracterul turn-neutral și scenariul funcțional complet din `phase1_demo.py`;
 - previzualizarea plasării, rotația și respingerea plasărilor invalide;
 - fluxul complet Player A → ecran ascuns → Player B → finalizare;
-- blocarea acțiunilor în faza greșită și resetarea sesiunii.
+- blocarea acțiunilor în faza greșită și resetarea sesiunii;
+- alternarea turelor A ↔ B, faza `HANDOFF` și confirmarea `READY`;
+- feedback `HIT`/`MISS`/`SUNK`, blocarea loviturilor duplicate și a celor
+  din faza greșită;
+- câștigătorul, blocarea loviturilor după `GAME_OVER` și reluarea jocului.
 
 ## Git
 

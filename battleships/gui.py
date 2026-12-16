@@ -1,9 +1,11 @@
-"""Tkinter interface for Phase 2: concealed ship placement.
+"""Tkinter interface for concealed placement and turn-based firing.
 
-The window creates two 10x10 board grids but shows only the active player's
-grid. After the first placement, a privacy screen hides the board and asks
-for the next player. The second placement ends the phase with both boards
-still hidden.
+The window creates two 10x10 board grids and shows only the active player's
+grid during placement. After the first placement, a privacy screen hides the
+board and asks for the next player. Phase 3 adds the firing screen: players
+alternate clicking cells on the opponent's hidden-ship board, fired cells
+receive persistent hit/miss markers and are locked, and a status area shows
+whose turn it is plus immediate shot feedback.
 """
 
 from __future__ import annotations
@@ -12,14 +14,16 @@ import math
 import random
 import tkinter as tk
 import tkinter.font as tkfont
-from typing import Callable, Dict, Optional, Tuple
+from typing import Callable, Dict, Optional, Set, Tuple
 
 from .board import Board
-from .errors import BattleshipError
+from .errors import BattleshipError, DuplicateShotError
+from .firing import FiringPhase, FiringSession
 from .models import (
     CellState,
     Coordinate,
     Orientation,
+    ShotResult,
     column_index_to_label,
 )
 from .placement import PlacementPhase, PlacementPreview, PlacementSession
@@ -34,11 +38,10 @@ COORD_FG = "#301909"
 NOISE_COLOR = "#754d1c"
 GRID_LINE = "#301909"
 WATER_COLOR = "#754d1c"
-WATER_ACTIVE = "#845925"
 SHIP_COLOR = "#301909"
-SHIP_TEXT = "#f2e6cf"
 MISS_COLOR = "#9a7a4f"
-HIT_COLOR = "#7a1f12"
+HIT_MARK_COLOR = "#e53935"
+HIT_MARK_SHADOW = "#4a0d08"
 PREVIEW_VALID = SHIP_COLOR
 ACCENT_BG = "#301909"
 ACCENT_ACTIVE_BG = "#4a2c10"
@@ -66,6 +69,7 @@ BODY_FONT = ("Segoe UI", 10)
 SMALL_FONT = ("Segoe UI", 9)
 COORD_FONT = ("Segoe UI", 12, "bold")
 CELL_FONT = ("Segoe UI", 11, "bold")
+STATUS_FONT = ("Segoe UI", 11)
 BUTTON_FONT = ("Segoe UI", 10, "bold")
 
 
@@ -517,12 +521,15 @@ class RoundedButton(tk.Canvas):
 class BoardGrid(NoiseCanvas):
     """Clickable grid used to display one player's board.
 
+    Cells are rounded rectangles drawn directly on the canvas, so hit marks
+    can be drawn on top of them.
+
     Args:
         master: Parent Tk widget.
         size: Width and height of the square grid.
         on_click: Callback receiving the clicked coordinate.
         on_enter: Callback receiving the hovered coordinate.
-        on_leave: Callback invoked when the pointer leaves a cell.
+        on_leave: Callback invoked when the pointer leaves the grid.
     """
 
     def __init__(
@@ -533,62 +540,85 @@ class BoardGrid(NoiseCanvas):
         on_enter: Callable[[Coordinate], None],
         on_leave: Callable[[], None],
     ) -> None:
-        """Create the noise background, buttons and coordinate labels."""
+        """Create the noise background, cell state and pointer bindings."""
         super().__init__(master, CARD_BG, NOISE_COLOR)
         self._size = size
         self._on_click = on_click
         self._on_enter = on_enter
         self._on_leave = on_leave
-        self._buttons: Dict[Coordinate, tk.Button] = {}
-        self._window_ids: Dict[Coordinate, int] = {}
         self._board: Optional[Board] = None
+        self._show_ship = True
         self._preview_cells: Tuple[Coordinate, ...] = ()
+        self._locked_cells: Set[Coordinate] = set()
         self._enabled = False
-        self._build_buttons()
+        self._hovered: Optional[Coordinate] = None
+        self._cells: Dict[Coordinate, int] = {}
+        self._marks: Dict[Coordinate, Tuple[int, ...]] = {}
+        self._origin_x = 0.0
+        self._origin_y = 0.0
+        self._gutter = float(LABEL_GUTTER)
+        self._cell = 1.0
+        self.bind("<Button-1>", self._on_click_event)
+        self.bind("<Motion>", self._on_motion)
+        self.bind("<Leave>", self._on_leave_event)
 
-    def _build_buttons(self) -> None:
-        """Create the cell buttons as canvas window items."""
-        for row in range(self._size):
-            for column in range(self._size):
-                coordinate = Coordinate(row, column)
-                button = tk.Button(
-                    self,
-                    text="",
-                    width=1,
-                    height=1,
-                    font=CELL_FONT,
-                    bg=WATER_COLOR,
-                    fg=SHIP_TEXT,
-                    activebackground=WATER_ACTIVE,
-                    activeforeground=SHIP_TEXT,
-                    relief="flat",
-                    bd=0,
-                    padx=0,
-                    pady=0,
-                    highlightthickness=1,
-                    highlightbackground=GRID_LINE,
-                    highlightcolor=GRID_LINE,
-                    cursor="hand2",
-                    command=lambda cell=coordinate: self._click(cell),
-                )
-                button.bind(
-                    "<Enter>",
-                    lambda _event, cell=coordinate: self._enter(cell),
-                )
-                button.bind("<Leave>", lambda _event: self._leave())
-                window_id = self.create_window(
-                    0,
-                    0,
-                    window=button,
-                    anchor="nw",
-                    width=1,
-                    height=1,
-                )
-                self._buttons[coordinate] = button
-                self._window_ids[coordinate] = window_id
+    @staticmethod
+    def _rounded_rect_points(
+        left: float,
+        top: float,
+        right: float,
+        bottom: float,
+        radius: float,
+    ) -> list:
+        """Return a closed polygon approximating a rounded rectangle."""
+        r = max(
+            min(radius, (right - left) / 2.0, (bottom - top) / 2.0),
+            0.0,
+        )
+        if r <= 0:
+            return [
+                (left, top),
+                (right, top),
+                (right, bottom),
+                (left, bottom),
+            ]
+        points = []
+        points += NoiseCanvas._arc_points(
+            right - r,
+            top + r,
+            r,
+            -math.pi / 2.0,
+            0.0,
+            steps=4,
+        )
+        points += NoiseCanvas._arc_points(
+            right - r,
+            bottom - r,
+            r,
+            0.0,
+            math.pi / 2.0,
+            steps=4,
+        )
+        points += NoiseCanvas._arc_points(
+            left + r,
+            bottom - r,
+            r,
+            math.pi / 2.0,
+            math.pi,
+            steps=4,
+        )
+        points += NoiseCanvas._arc_points(
+            left + r,
+            top + r,
+            r,
+            math.pi,
+            3.0 * math.pi / 2.0,
+            steps=4,
+        )
+        return points
 
     def _redraw(self, event: tk.Event) -> None:
-        """Draw paper noise, then place labels and cell buttons."""
+        """Draw paper noise, then rounded cells, labels and hit marks."""
         super()._redraw(event)
         width = max(event.width, 1)
         height = max(event.height, 1)
@@ -601,9 +631,37 @@ class BoardGrid(NoiseCanvas):
         height = max(self.winfo_height(), 1)
         self._layout_board(width, height)
 
+    def _cell_box(
+        self,
+        coordinate: Coordinate,
+    ) -> Tuple[float, float, float, float]:
+        """Return the rounded cell's outer left, top, right and bottom."""
+        gap = 2.0
+        left = (
+            self._origin_x
+            + self._gutter
+            + coordinate.column * self._cell
+            + gap
+        )
+        top = (
+            self._origin_y
+            + self._gutter
+            + coordinate.row * self._cell
+            + gap
+        )
+        return (
+            left,
+            top,
+            left + self._cell - 2.0 * gap,
+            top + self._cell - 2.0 * gap,
+        )
+
     def _layout_board(self, width: int, height: int) -> None:
-        """Position labels and square buttons inside the square grid."""
+        """Position rounded cells, coordinate labels and hit marks."""
         self.delete("labels")
+        self.delete("cells")
+        self.delete("marks")
+        self._marks = {}
         side = min(width, height)
         gutter = (
             min(LABEL_GUTTER, max(side // 4, 1))
@@ -613,10 +671,32 @@ class BoardGrid(NoiseCanvas):
         cell = (side - gutter) / self._size
         origin_x = (width - side) / 2.0
         origin_y = (height - side) / 2.0
+        self._origin_x = origin_x
+        self._origin_y = origin_y
+        self._gutter = float(gutter)
+        self._cell = cell
+        tile = max(cell - 4.0, 1.0)
+        radius = max(3.0, min(7.0, tile * 0.14))
+        for row in range(self._size):
+            for column in range(self._size):
+                coordinate = Coordinate(row, column)
+                left, top, right, bottom = self._cell_box(coordinate)
+                item = self.create_polygon(
+                    self._rounded_rect_points(
+                        left,
+                        top,
+                        right,
+                        bottom,
+                        radius,
+                    ),
+                    fill=WATER_COLOR,
+                    outline="",
+                    tags="cells",
+                )
+                self._cells[coordinate] = item
+        self._paint_all()
         for column in range(self._size):
-            center_x = (
-                origin_x + gutter + (column + 0.5) * cell
-            )
+            center_x = origin_x + gutter + (column + 0.5) * cell
             self.create_text(
                 center_x,
                 origin_y + gutter / 2.0,
@@ -635,37 +715,127 @@ class BoardGrid(NoiseCanvas):
                 font=COORD_FONT,
                 tags="labels",
             )
-            for column in range(self._size):
-                coordinate = Coordinate(row, column)
-                window_id = self._window_ids[coordinate]
-                left = round(
-                    origin_x + gutter + column * cell
-                ) + 1
-                right = round(
-                    origin_x + gutter + (column + 1) * cell
-                ) - 1
-                top = round(
-                    origin_y + gutter + row * cell
-                ) + 1
-                bottom = round(
-                    origin_y + gutter + (row + 1) * cell
-                ) - 1
-                self.coords(window_id, left, top)
-                self.itemconfigure(
-                    window_id,
-                    width=max(right - left, 1),
-                    height=max(bottom - top, 1),
-                )
         self.tag_raise("labels")
 
+    def _cell_at(self, x: int, y: int) -> Optional[Coordinate]:
+        """Return the cell under a canvas point, or None outside the grid."""
+        if self._cell <= 0:
+            return None
+        grid_left = self._origin_x + self._gutter
+        grid_top = self._origin_y + self._gutter
+        grid_size = self._cell * self._size
+        if not (grid_left <= x < grid_left + grid_size):
+            return None
+        if not (grid_top <= y < grid_top + grid_size):
+            return None
+        column = int((x - grid_left) // self._cell)
+        row = int((y - grid_top) // self._cell)
+        if 0 <= row < self._size and 0 <= column < self._size:
+            return Coordinate(row, column)
+        return None
+
+    def _on_click_event(self, event: tk.Event) -> None:
+        """Forward a canvas click to the cell under the pointer."""
+        coordinate = self._cell_at(event.x, event.y)
+        if coordinate is not None:
+            self._click(coordinate)
+
+    def _on_motion(self, event: tk.Event) -> None:
+        """Track hovered cells and update the pointer cursor."""
+        coordinate = self._cell_at(event.x, event.y)
+        if coordinate == self._hovered:
+            return
+        previous = self._hovered
+        self._hovered = coordinate
+        if (
+            coordinate is not None
+            and self._enabled
+            and coordinate not in self._locked_cells
+        ):
+            self.configure(cursor="hand2")
+            self._enter(coordinate)
+            return
+        self.configure(cursor="arrow")
+        if previous is not None and previous not in self._locked_cells:
+            self._leave()
+
+    def _on_leave_event(self, _event: tk.Event) -> None:
+        """Clear hover state when the pointer leaves the canvas."""
+        self._hovered = None
+        self.configure(cursor="arrow")
+        self._leave()
+
+    def _paint_all(self) -> None:
+        """Repaint every cell from the current board state."""
+        for coordinate in self._cells:
+            self._paint(coordinate)
+
+    def _clear_mark(self, coordinate: Coordinate) -> None:
+        """Remove any hit mark previously drawn over a cell."""
+        for item in self._marks.pop(coordinate, ()):
+            self.delete(item)
+
+    def _draw_hit_mark(self, coordinate: Coordinate) -> None:
+        """Draw a large red X over a hit cell."""
+        left, top, right, bottom = self._cell_box(coordinate)
+        tile = right - left
+        inset = tile * 0.17
+        x1 = left + inset
+        x2 = right - inset
+        y1 = top + inset
+        y2 = bottom - inset
+        width = max(3.5, tile * 0.125)
+        items = []
+        for color, line_width in (
+            (HIT_MARK_SHADOW, width + 2.0),
+            (HIT_MARK_COLOR, width),
+        ):
+            items.append(
+                self.create_line(
+                    x1,
+                    y1,
+                    x2,
+                    y2,
+                    fill=color,
+                    width=line_width,
+                    capstyle=tk.ROUND,
+                    tags="marks",
+                )
+            )
+            items.append(
+                self.create_line(
+                    x1,
+                    y2,
+                    x2,
+                    y1,
+                    fill=color,
+                    width=line_width,
+                    capstyle=tk.ROUND,
+                    tags="marks",
+                )
+            )
+        self._marks[coordinate] = tuple(items)
+        self.tag_raise("marks")
+
+    def _refresh_cursor(self) -> None:
+        """Use a hand cursor only over an enabled, unlocked cell."""
+        if (
+            self._enabled
+            and self._hovered is not None
+            and self._hovered not in self._locked_cells
+        ):
+            self.configure(cursor="hand2")
+        else:
+            self.configure(cursor="arrow")
+
     def _click(self, coordinate: Coordinate) -> None:
-        """Forward a click only while the grid is enabled."""
-        if self._enabled:
+        """Forward a click only for an enabled, unlocked cell."""
+        if self._enabled and coordinate not in self._locked_cells:
             self._on_click(coordinate)
 
     def _enter(self, coordinate: Coordinate) -> None:
-        """Forward a hover only while the grid is enabled."""
-        if self._enabled:
+        """Forward a hover only for an enabled, unlocked cell."""
+        if self._enabled and coordinate not in self._locked_cells:
             self._on_enter(coordinate)
 
     def _leave(self) -> None:
@@ -674,59 +844,62 @@ class BoardGrid(NoiseCanvas):
             self._on_leave()
 
     def set_enabled(self, enabled: bool) -> None:
-        """Allow or ignore mouse interaction with the cells."""
+        """Allow or ignore mouse interaction with unlocked cells."""
         self._enabled = enabled
-        cursor = "hand2" if enabled else "arrow"
-        for button in self._buttons.values():
-            button.configure(cursor=cursor)
+        self._refresh_cursor()
 
-    def render(self, board: Board, show_ship: bool = True) -> None:
-        """Paint the grid from the current board state."""
+    def _lock_cell(self, coordinate: Coordinate) -> None:
+        """Mark one fired cell as locked against future clicks."""
+        self._locked_cells.add(coordinate)
+        self._refresh_cursor()
+
+    def render(
+        self,
+        board: Board,
+        show_ship: bool = True,
+        lock_shots: bool = False,
+    ) -> None:
+        """Paint the grid and optionally lock every already-fired cell."""
         self._board = board
+        self._show_ship = show_ship
         self._preview_cells = ()
-        for coordinate in self._buttons:
-            self._paint(coordinate, show_ship=show_ship)
+        self._locked_cells.clear()
+        if lock_shots:
+            self._locked_cells.update(board.shots)
+        self._paint_all()
+        self._refresh_cursor()
 
-    def _paint(self, coordinate: Coordinate, show_ship: bool = True) -> None:
-        """Paint one cell using the current board state."""
-        button = self._buttons.get(coordinate)
-        if button is None:
+    def _paint(
+        self,
+        coordinate: Coordinate,
+        show_ship: Optional[bool] = None,
+    ) -> None:
+        """Paint one rounded cell and its hit mark when applicable."""
+        item = self._cells.get(coordinate)
+        if item is None:
             return
+        if show_ship is None:
+            show_ship = self._show_ship
         state = CellState.EMPTY
         if self._board is not None:
             state = self._board.cell_state(coordinate)
-
+        self._clear_mark(coordinate)
         if state is CellState.SHIP:
             background = SHIP_COLOR if show_ship else WATER_COLOR
-            foreground = SHIP_TEXT if show_ship else TEXT_FG
-            text = ""
-        elif state is CellState.HIT:
-            background = HIT_COLOR
-            foreground = SHIP_TEXT
-            text = "X"
-        elif state is CellState.MISS:
+        elif state in (CellState.HIT, CellState.MISS):
             background = MISS_COLOR
-            foreground = TEXT_FG
-            text = "O"
         else:
             background = WATER_COLOR
-            foreground = TEXT_FG
-            text = ""
-
-        button.configure(
-            bg=background,
-            fg=foreground,
-            activebackground=background,
-            activeforeground=foreground,
-            text=text,
-        )
+        self.itemconfigure(item, fill=background, outline="")
+        if state is CellState.HIT:
+            self._draw_hit_mark(coordinate)
 
     def show_preview(self, preview: PlacementPreview) -> None:
         """Update only the cells changed by the pending placement preview."""
         new_cells = tuple(
             coordinate
             for coordinate in preview.cells
-            if coordinate in self._buttons
+            if coordinate in self._cells
         )
         old_cells = self._preview_cells
         old_set = set(old_cells)
@@ -736,12 +909,9 @@ class BoardGrid(NoiseCanvas):
                 self._paint(coordinate)
         for coordinate in new_cells:
             if coordinate not in old_set:
-                button = self._buttons[coordinate]
-                button.configure(
-                    bg=PREVIEW_VALID,
-                    activebackground=PREVIEW_VALID,
-                    text="",
-                )
+                item = self._cells[coordinate]
+                self._clear_mark(coordinate)
+                self.itemconfigure(item, fill=PREVIEW_VALID, outline="")
         self._preview_cells = new_cells
 
     def clear_preview(self) -> None:
@@ -752,12 +922,12 @@ class BoardGrid(NoiseCanvas):
 
 
 class BattleshipApp(tk.Tk):
-    """Main Tkinter application for Phase 2 placement."""
+    """Main Tkinter application for placement and turn-based firing."""
 
     def __init__(self) -> None:
-        """Create the window, session and all screens."""
+        """Create the window, sessions and all screens."""
         super().__init__()
-        self.title("Battleships — Phase 2")
+        self.title("Battleships — Phase 3")
         self.geometry("780x860")
         self.minsize(700, 780)
         self.configure(bg=WINDOW_BG)
@@ -772,10 +942,17 @@ class BattleshipApp(tk.Tk):
         self._orientation_button: Optional[RoundedButton] = None
         self._privacy_button: Optional[RoundedButton] = None
         self._complete_title_item: Optional[int] = None
+        self._firing: Optional[FiringSession] = None
+        self._fire_views: Dict[str, BoardGrid] = {}
+        self._turn_item: Optional[int] = None
+        self._fire_status_item: Optional[int] = None
+        self._ready_button: Optional[RoundedButton] = None
+        self._play_again_button: Optional[RoundedButton] = None
+        self._fire_exit_button: Optional[RoundedButton] = None
         self._hide_button_visible = False
-        self._controls_y = 88
-        self._hide_button_x = 150
-        self._board_top = 132
+        self._complete_title_offset = 85
+        self._board_top = 96
+        self._fire_board_top = 96
 
         self._build_ui()
         self.bind("<r>", self._handle_rotate_key)
@@ -812,7 +989,7 @@ class BattleshipApp(tk.Tk):
         self._header.create_text(
             18,
             52,
-            text="Phase 2 — plasarea navelor",
+            text="Phase 3 — Place ships, then fire by turns",
             anchor="nw",
             fill=HEADER_FG,
             font=SUBTITLE_FONT,
@@ -822,11 +999,13 @@ class BattleshipApp(tk.Tk):
         self._placement_screen = self._build_placement_screen()
         self._privacy_screen = self._build_privacy_screen()
         self._complete_screen = self._build_complete_screen()
+        self._firing_screen = self._build_firing_screen()
         screen_top = HEADER_TOP + HEADER_HEIGHT + SCREEN_GAP
         for screen in (
             self._placement_screen,
             self._privacy_screen,
             self._complete_screen,
+            self._firing_screen,
         ):
             screen.place(
                 x=OUTER_MARGIN,
@@ -879,20 +1058,12 @@ class BattleshipApp(tk.Tk):
             self._toggle_orientation,
             secondary=True,
         )
-        self._orientation_button.place(x=18, y=self._controls_y)
-        self._hide_button_x = (
-            18 + self._orientation_button.winfo_reqwidth() + 12
-        )
         self._hide_button = self._make_button(
             screen,
             "Hide screen / Next player",
             self._hide_board,
         )
-        self._board_top = (
-            self._controls_y
-            + self._orientation_button.winfo_reqheight()
-            + 12
-        )
+        self._place_hide_button()
 
         self._board_host = NoiseCanvas(screen, CARD_BG, NOISE_COLOR)
         screen.bind(
@@ -929,16 +1100,32 @@ class BattleshipApp(tk.Tk):
         self._place_hide_button()
 
     def _place_hide_button(self) -> None:
-        """Show or hide the next-player action below the labels."""
-        if self._hide_button is None:
+        """Position placement actions in the top row, like the firing UI."""
+        if self._orientation_button is None:
             return
-        if self._hide_button_visible:
+        if self._hide_button is not None and self._hide_button_visible:
             self._hide_button.place(
-                x=self._hide_button_x,
-                y=self._controls_y,
+                relx=1.0,
+                x=-18,
+                y=14,
+                anchor="ne",
+            )
+            hide_width = self._hide_button.winfo_reqwidth()
+            self._orientation_button.place(
+                relx=1.0,
+                x=-18 - hide_width - 10,
+                y=14,
+                anchor="ne",
             )
         else:
-            self._hide_button.place_forget()
+            if self._hide_button is not None:
+                self._hide_button.place_forget()
+            self._orientation_button.place(
+                relx=1.0,
+                x=-18,
+                y=14,
+                anchor="ne",
+            )
 
     def _build_privacy_screen(self) -> PaperCanvas:
         """Build the handoff screen with only the ready button."""
@@ -968,29 +1155,41 @@ class BattleshipApp(tk.Tk):
             font=TITLE_FONT,
             tags="content",
         )
+        start = self._make_button(
+            screen,
+            "Start firing",
+            self._start_firing,
+        )
+        start_height = start.winfo_reqheight()
+        start.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            y=-24,
+        )
         restart = self._make_button(
             screen,
-            "Reîncepe plasarea",
+            "Restart placement",
             self._restart,
             secondary=True,
         )
+        restart_height = restart.winfo_reqheight()
         restart.place(
             relx=0.5,
             rely=0.5,
             anchor="center",
-            y=10,
+            y=-24 + start_height + 10,
         )
-        restart_height = restart.winfo_reqheight()
         close = self._make_button(
             screen,
-            "Închide aplicația",
+            "Close application",
             self._exit_app,
         )
         close.place(
             relx=0.5,
             rely=0.5,
             anchor="center",
-            y=10 + restart_height + 10,
+            y=-24 + start_height + 10 + restart_height + 10,
         )
         screen.bind(
             "<Configure>",
@@ -1005,9 +1204,280 @@ class BattleshipApp(tk.Tk):
             self._complete_screen.coords(
                 self._complete_title_item,
                 max(event.width, 1) / 2.0,
-                max(event.height, 1) / 2.0 - 50,
+                max(event.height, 1) / 2.0 - self._complete_title_offset,
             )
         self._complete_screen.tag_raise("content")
+
+    def _build_firing_screen(self) -> PaperCanvas:
+        """Build the firing screen with turn status and opponent board."""
+        screen = PaperCanvas(self._background)
+        self._turn_item = screen.create_text(
+            18,
+            16,
+            text="",
+            anchor="nw",
+            fill=TEXT_FG,
+            font=PLAYER_FONT,
+            tags="content",
+        )
+        self._fire_status_item = screen.create_text(
+            18,
+            52,
+            text="",
+            anchor="nw",
+            fill=TEXT_FG,
+            font=STATUS_FONT,
+            tags="content",
+        )
+        self._ready_button = self._make_button(
+            screen,
+            "",
+            self._begin_next_firing_turn,
+        )
+        self._play_again_button = self._make_button(
+            screen,
+            "Play again",
+            self._restart,
+            secondary=True,
+        )
+        self._fire_exit_button = self._make_button(
+            screen,
+            "Close",
+            self._exit_app,
+        )
+        self._fire_board_host = NoiseCanvas(
+            screen,
+            CARD_BG,
+            NOISE_COLOR,
+        )
+        self._fire_board_host.bind(
+            "<Configure>",
+            self._on_fire_board_host_configure,
+            add="+",
+        )
+        screen.bind(
+            "<Configure>",
+            self._on_firing_screen_configure,
+            add="+",
+        )
+        for player in self._session.players:
+            view = BoardGrid(
+                self._fire_board_host,
+                self._session.board_size,
+                self._on_fire_cell,
+                self._ignore_cell_hover,
+                self._ignore_cell_leave,
+            )
+            self._fire_views[player] = view
+        return screen
+
+    def _on_firing_screen_configure(self, event: tk.Event) -> None:
+        """Resize the firing board host and reposition action buttons."""
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        self._fire_board_host.place(
+            x=18,
+            y=self._fire_board_top,
+            width=max(width - 36, 1),
+            height=max(height - self._fire_board_top - 16, 1),
+        )
+        self._place_firing_actions()
+
+    def _on_fire_board_host_configure(self, _event: tk.Event) -> None:
+        """Resize the square firing board when its host changes."""
+        if self._firing is not None:
+            self._layout_active_fire_board()
+
+    def _place_firing_actions(self) -> None:
+        """Show ready or end-game buttons above the firing board."""
+        for button in (
+            self._ready_button,
+            self._play_again_button,
+            self._fire_exit_button,
+        ):
+            if button is not None:
+                button.place_forget()
+        if self._firing is None:
+            return
+        if (
+            self._firing.phase is FiringPhase.HANDOFF
+            and self._ready_button is not None
+        ):
+            self._ready_button.configure(
+                text=f"{self._firing.active_player} - READY"
+            )
+            self._ready_button.place(
+                relx=1.0,
+                x=-18,
+                y=14,
+                anchor="ne",
+            )
+        elif self._firing.phase is FiringPhase.GAME_OVER:
+            if self._fire_exit_button is None:
+                return
+            exit_width = self._fire_exit_button.winfo_reqwidth()
+            self._fire_exit_button.place(
+                relx=1.0,
+                x=-18,
+                y=14,
+                anchor="ne",
+            )
+            if self._play_again_button is not None:
+                self._play_again_button.place(
+                    relx=1.0,
+                    x=-18 - exit_width - 10,
+                    y=14,
+                    anchor="ne",
+                )
+
+    def _start_firing(self) -> None:
+        """Create the firing session after both ships were placed."""
+        if not self._session.is_complete or not self._session.game.is_ready:
+            return
+        self._firing = FiringSession(self._session.game)
+        self._cancel_leave_job()
+        for view in self._fire_views.values():
+            view.place_forget()
+        self._render_firing_board()
+        self._update_firing_header()
+        self._show_screen(self._firing_screen)
+        self._layout_active_fire_board()
+
+    def _displayed_fire_owner(self) -> str:
+        """Return whose board stays visible in the current firing phase."""
+        if self._firing is None:
+            raise RuntimeError("The firing session has not started.")
+        if (
+            self._firing.phase is FiringPhase.HANDOFF
+            and self._firing.last_shot is not None
+        ):
+            return self._firing.last_shot.board_owner
+        return self._firing.opponent
+
+    def _active_fire_view(self) -> BoardGrid:
+        """Return the board view currently shown on the firing screen."""
+        return self._fire_views[self._displayed_fire_owner()]
+
+    def _render_firing_board(self) -> None:
+        """Paint the target board hidden ships and lock fired shots."""
+        if self._firing is None:
+            return
+        owner = self._displayed_fire_owner()
+        view = self._fire_views[owner]
+        board = self._firing.game.board(owner)
+        view.render(board, show_ship=False, lock_shots=True)
+        view.set_enabled(self._firing.phase is FiringPhase.FIRING)
+        for other in self._fire_views.values():
+            if other is not view:
+                other.place_forget()
+        self._layout_active_fire_board()
+
+    def _layout_active_fire_board(self) -> None:
+        """Center the active firing board in its host and keep it square."""
+        if self._firing is None:
+            return
+        width = self._fire_board_host.winfo_width()
+        height = self._fire_board_host.winfo_height()
+        side = min(width, height)
+        if side <= 1:
+            side = 420
+        active_view = self._active_fire_view()
+        active_view.set_noise_offset(
+            max((width - side) // 2, 0),
+            max((height - side) // 2, 0),
+        )
+        for view in self._fire_views.values():
+            if view is not active_view:
+                view.place_forget()
+        active_view.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            width=side,
+            height=side,
+        )
+
+    def _update_firing_header(self) -> None:
+        """Update the turn indicator, feedback label and action buttons."""
+        if (
+            self._firing is None
+            or self._turn_item is None
+            or self._fire_status_item is None
+        ):
+            return
+        firing = self._firing
+        last = firing.last_shot
+        if firing.phase is FiringPhase.FIRING:
+            turn_text = f"{firing.active_player}'s turn"
+            status_text = (
+                f"Click a cell on {firing.opponent}'s board to fire."
+            )
+        elif firing.phase is FiringPhase.HANDOFF and last is not None:
+            turn_text = f"{firing.active_player}'s turn"
+            label = last.target.to_algebraic(firing.board_size)
+            if last.result is ShotResult.MISS:
+                result_word = "MISS"
+            else:
+                result_word = "HIT"
+            status_text = (
+                f"{last.shooter}: {result_word} at {label}! "
+                "Press READY to continue."
+            )
+        elif firing.phase is FiringPhase.GAME_OVER and last is not None:
+            winner = firing.winner or last.shooter
+            loser = firing.game.opponent_of(winner)
+            label = last.target.to_algebraic(firing.board_size)
+            turn_text = f"{winner} wins!"
+            status_text = (
+                f"{last.shooter} sank {loser}'s ship at {label}!"
+            )
+        else:
+            turn_text = ""
+            status_text = ""
+        self._firing_screen.itemconfigure(
+            self._turn_item,
+            text=turn_text,
+        )
+        self._firing_screen.itemconfigure(
+            self._fire_status_item,
+            text=status_text,
+        )
+        self._firing_screen.tag_raise("content")
+        self._place_firing_actions()
+
+    def _on_fire_cell(self, coordinate: Coordinate) -> None:
+        """Fire at the clicked cell and show immediate HIT/MISS feedback."""
+        if self._firing is None or not self._firing.is_firing:
+            return
+        try:
+            self._firing.fire(coordinate)
+        except DuplicateShotError:
+            self.bell()
+            self._update_firing_header()
+            return
+        except BattleshipError:
+            self.bell()
+            return
+        self._render_firing_board()
+        self._update_firing_header()
+
+    def _begin_next_firing_turn(self) -> None:
+        """Reveal the next player's target board after a handoff."""
+        if self._firing is None:
+            return
+        try:
+            self._firing.begin_turn()
+        except BattleshipError:
+            self.bell()
+            return
+        self._render_firing_board()
+        self._update_firing_header()
+
+    def _ignore_cell_hover(self, _coordinate: Coordinate) -> None:
+        """Ignore hover events on the firing board."""
+
+    def _ignore_cell_leave(self) -> None:
+        """Ignore leave events on the firing board."""
 
     def _make_button(
         self,
@@ -1260,16 +1730,23 @@ class BattleshipApp(tk.Tk):
             self._complete_screen.coords(
                 self._complete_title_item,
                 width / 2.0,
-                height / 2.0 - 50,
+                height / 2.0 - self._complete_title_offset,
             )
         self._complete_screen.tag_raise("content")
 
     def _restart(self) -> None:
-        """Reset the session and clear both board views."""
+        """Reset both sessions and clear all board views."""
+        self._cancel_leave_job()
         self._session.reset()
+        self._firing = None
         for player, view in self._board_views.items():
             view.render(self._session.game.board(player), show_ship=True)
             view.set_enabled(True)
+        for player, view in self._fire_views.items():
+            view.render(self._session.game.board(player), show_ship=False)
+            view.set_enabled(False)
+            view.place_forget()
+        self._place_firing_actions()
         self._show_placement_screen()
 
     def _exit_app(self) -> None:
@@ -1279,7 +1756,7 @@ class BattleshipApp(tk.Tk):
 
 
 def run() -> None:
-    """Create and run the Phase 2 application."""
+    """Create and run the Battleships application."""
     app = BattleshipApp()
     app.mainloop()
 
