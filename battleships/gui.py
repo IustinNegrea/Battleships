@@ -21,27 +21,29 @@ from .models import (
 )
 from .placement import PlacementPhase, PlacementPreview, PlacementSession
 
-WINDOW_BG = "#eef3f7"
-CARD_BG = "#ffffff"
-HEADER_BG = "#173b57"
-HEADER_FG = "#ffffff"
-TEXT_FG = "#1c2b36"
-MUTED_FG = "#5c6b78"
-GRID_LINE = "#9fb6c4"
-WATER_COLOR = "#dff1f8"
-WATER_ACTIVE = "#c7e7f4"
-SHIP_COLOR = "#2d6f8e"
-SHIP_TEXT = "#ffffff"
-MISS_COLOR = "#c9d4dc"
-HIT_COLOR = "#d9534f"
-PREVIEW_VALID = "#a8d5a2"
-PREVIEW_INVALID = "#f1a7a7"
-ACCENT_BG = "#1f6f8b"
-ACCENT_ACTIVE_BG = "#185a72"
-BUTTON_FG = "#ffffff"
-SECONDARY_BG = "#d9e5eb"
-SECONDARY_ACTIVE_BG = "#c4d6df"
-SECONDARY_FG = "#173b57"
+WINDOW_BG = "#c8a27a"
+CARD_BG = "#f2e6cf"
+HEADER_BG = CARD_BG
+HEADER_FG = "#000000"
+TEXT_FG = "#2a1d12"
+MUTED_FG = "#5c4733"
+GRID_LINE = "#94765a"
+WATER_COLOR = "#c9ae87"
+WATER_ACTIVE = "#b99c74"
+SHIP_COLOR = "#5a3820"
+SHIP_TEXT = "#fff6e8"
+MISS_COLOR = "#b9a284"
+HIT_COLOR = "#a63d2f"
+PREVIEW_VALID = "#5a3820"
+PREVIEW_INVALID = "#9a4f3d"
+ACCENT_BG = "#5a3820"
+ACCENT_ACTIVE_BG = "#472b18"
+BUTTON_FG = "#fff6e8"
+SECONDARY_BG = "#e2cfaf"
+SECONDARY_ACTIVE_BG = "#d2bc97"
+SECONDARY_FG = "#33200f"
+
+LABEL_GUTTER = 24
 
 TITLE_FONT = ("Segoe UI", 22, "bold")
 SUBTITLE_FONT = ("Segoe UI", 11)
@@ -84,47 +86,68 @@ class BoardGrid(tk.Frame):
         self._build()
 
     def _build(self) -> None:
-        """Build column labels, row labels and cell buttons."""
+        """Build a square grid with fixed-size label gutters."""
+        corner = tk.Frame(
+            self,
+            bg=CARD_BG,
+            width=LABEL_GUTTER,
+            height=LABEL_GUTTER,
+        )
+        corner.grid_propagate(False)
+        corner.grid(row=0, column=0, sticky="nsew")
+        self.grid_rowconfigure(0, weight=0, uniform="board_label")
+        self.grid_columnconfigure(0, weight=0, uniform="board_label")
+
         for column in range(self._size):
-            label = tk.Label(
+            header = tk.Frame(
                 self,
+                bg=CARD_BG,
+                width=1,
+                height=LABEL_GUTTER,
+            )
+            header.grid_propagate(False)
+            header.grid(row=0, column=column + 1, sticky="nsew")
+            tk.Label(
+                header,
                 text=column_index_to_label(column),
                 bg=CARD_BG,
                 fg=MUTED_FG,
                 font=SMALL_FONT,
+            ).place(relx=0.5, rely=0.5, anchor="center")
+            self.grid_columnconfigure(
+                column + 1,
+                weight=1,
+                uniform="board_cell",
             )
-            label.grid(
-                row=0,
-                column=column + 1,
-                padx=1,
-                pady=(0, 4),
-                sticky="nsew",
-            )
-            self.grid_columnconfigure(column + 1, weight=1)
 
         for row in range(self._size):
-            row_label = tk.Label(
+            row_header = tk.Frame(
                 self,
+                bg=CARD_BG,
+                width=LABEL_GUTTER,
+                height=1,
+            )
+            row_header.grid_propagate(False)
+            row_header.grid(row=row + 1, column=0, sticky="nsew")
+            tk.Label(
+                row_header,
                 text=str(row + 1),
                 bg=CARD_BG,
                 fg=MUTED_FG,
                 font=SMALL_FONT,
+            ).place(relx=0.5, rely=0.5, anchor="center")
+            self.grid_rowconfigure(
+                row + 1,
+                weight=1,
+                uniform="board_cell",
             )
-            row_label.grid(
-                row=row + 1,
-                column=0,
-                padx=(0, 4),
-                pady=1,
-                sticky="nsew",
-            )
-            self.grid_rowconfigure(row + 1, weight=1)
 
             for column in range(self._size):
                 coordinate = Coordinate(row, column)
                 button = tk.Button(
                     self,
                     text="",
-                    width=3,
+                    width=1,
                     height=1,
                     font=CELL_FONT,
                     bg=WATER_COLOR,
@@ -133,8 +156,11 @@ class BoardGrid(tk.Frame):
                     activeforeground=SHIP_TEXT,
                     relief="flat",
                     bd=0,
+                    padx=0,
+                    pady=0,
                     highlightthickness=1,
                     highlightbackground=GRID_LINE,
+                    highlightcolor=GRID_LINE,
                     cursor="hand2",
                     command=lambda cell=coordinate: self._click(cell),
                 )
@@ -281,7 +307,7 @@ class BattleshipApp(tk.Tk):
             header,
             text="Phase 2 — plasarea navelor",
             bg=HEADER_BG,
-            fg="#cfe3ee",
+            fg=HEADER_FG,
             font=SUBTITLE_FONT,
         ).pack(anchor="w")
 
@@ -359,20 +385,20 @@ class BattleshipApp(tk.Tk):
         self._hide_button.grid(row=0, column=2, padx=(12, 0))
         self._hide_button.grid_remove()
 
-        board_container = tk.Frame(screen, bg=CARD_BG)
-        board_container.pack(fill="both", expand=True, pady=(4, 8))
-        board_container.grid_rowconfigure(0, weight=1)
-        board_container.grid_columnconfigure(0, weight=1)
+        self._board_host = tk.Frame(screen, bg=CARD_BG)
+        self._board_host.pack(fill="both", expand=True, pady=(4, 8))
+        self._board_host.bind(
+            "<Configure>",
+            self._on_board_host_configure,
+        )
         for player in self._session.players:
             view = BoardGrid(
-                board_container,
+                self._board_host,
                 self._session.board_size,
                 self._on_cell_click,
                 self._on_cell_enter,
                 self._on_cell_leave,
             )
-            view.grid(row=0, column=0, sticky="nsew")
-            view.grid_remove()
             self._board_views[player] = view
 
         legend = tk.Frame(screen, bg=CARD_BG)
@@ -411,7 +437,7 @@ class BattleshipApp(tk.Tk):
             center,
             text="ECRAN ASCUNS",
             bg=CARD_BG,
-            fg=HEADER_BG,
+            fg=HEADER_FG,
             font=TITLE_FONT,
         ).pack(pady=(0, 12))
         self._privacy_label = tk.Label(
@@ -461,7 +487,7 @@ class BattleshipApp(tk.Tk):
             center,
             text="PLASARE COMPLETĂ",
             bg=CARD_BG,
-            fg=HEADER_BG,
+            fg=HEADER_FG,
             font=TITLE_FONT,
         ).pack(pady=(0, 12))
         self._complete_label = tk.Label(
@@ -533,10 +559,32 @@ class BattleshipApp(tk.Tk):
         ).pack(side="left", padx=(4, 0))
 
     def _show_screen(self, screen: tk.Frame) -> None:
-        """Hide every screen and raise the requested one."""
-        for child in self._screen_container.winfo_children():
-            child.grid_remove()
-        screen.grid(row=0, column=0, sticky="nsew")
+        """Raise the requested screen above the other stacked screens."""
+        screen.tkraise()
+        self.update_idletasks()
+
+    def _layout_active_board(self) -> None:
+        """Center the active board in its host and keep it square."""
+        width = self._board_host.winfo_width()
+        height = self._board_host.winfo_height()
+        side = min(width, height)
+        if side <= 1:
+            side = 420
+        active_view = self._active_view()
+        for view in self._board_views.values():
+            if view is not active_view:
+                view.place_forget()
+        active_view.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            width=side,
+            height=side,
+        )
+
+    def _on_board_host_configure(self, _event: tk.Event) -> None:
+        """Resize the square board whenever its host area changes."""
+        self._layout_active_board()
 
     def _active_view(self) -> BoardGrid:
         """Return the board view for the active player."""
@@ -561,7 +609,7 @@ class BattleshipApp(tk.Tk):
         if self._orientation_button is not None:
             self._orientation_button.configure(state=tk.NORMAL)
         for view in self._board_views.values():
-            view.grid_remove()
+            view.place_forget()
 
         player = self._session.active_player
         self._player_var.set(f"{player} — plasează-ți nava")
@@ -573,7 +621,7 @@ class BattleshipApp(tk.Tk):
         active_view = self._board_views[player]
         active_view.render(self._session.board, show_ship=True)
         active_view.set_enabled(True)
-        active_view.grid(row=0, column=0, sticky="nsew")
+        self._layout_active_board()
         self._show_screen(self._placement_screen)
 
     def _on_cell_enter(self, coordinate: Coordinate) -> None:
@@ -705,7 +753,6 @@ class BattleshipApp(tk.Tk):
         for player, view in self._board_views.items():
             view.render(self._session.game.board(player), show_ship=True)
             view.set_enabled(True)
-            view.grid_remove()
         self._show_placement_screen()
 
     def _exit_app(self) -> None:

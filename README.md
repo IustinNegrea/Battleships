@@ -74,7 +74,15 @@ assert coordinate.to_algebraic() == "B3"
 
 Aplicația creează două grile `BoardGrid` de 10×10, câte una pentru fiecare
 jucător, dar afișează **doar tabla jucătorului activ**. Cealaltă rămâne
-ascunsă în fereastră până la momentul potrivit.
+ascunsă în fereastră până la momentul potrivit. Tabla activă este păstrată
+**pătrată** și centrată în spațiul disponibil: când fereastra trece între
+modul windowed și fullscreen se schimbă doar suprafața ocupată de tablă,
+celulele rămânând pătrate.
+
+Paleta folosește un fundal maro deschis, antetul și tabla pe bej cu text
+negru, iar celulele goale într-un bej mai închis. La previzualizare și după
+plasare, celulele selectate pentru navă devin maro închis; o plasare invalidă
+este semnalată cu un maro-roșiatic distinct.
 
 ### Cum se folosește
 
@@ -84,8 +92,8 @@ ascunsă în fereastră până la momentul potrivit.
    ```
 2. **Player A** vede tabla goală. Treci cu mouse-ul peste o celulă pentru
    previzualizare:
-   - verde = plasare validă;
-   - roșu = plasare invalidă (de exemplu, nava ar ieși din tablă).
+   - maro închis = plasare validă pentru cele trei celule ale navei;
+   - maro-roșiatic = plasare invalidă (de exemplu, nava ar ieși din tablă).
 3. Apasă butonul **„Rotește nava (R)”** sau tasta `R` pentru a schimba
    orientarea între orizontală și verticală.
 4. Apasă pe celula de start pentru a plasa nava. Butonul
