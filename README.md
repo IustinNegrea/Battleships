@@ -79,10 +79,14 @@ ascunsă în fereastră până la momentul potrivit. Tabla activă este păstrat
 modul windowed și fullscreen se schimbă doar suprafața ocupată de tablă,
 celulele rămânând pătrate.
 
-Paleta folosește un fundal maro închis, de nuanță lemn, antetul și tabla pe
-bej cu text negru, iar celulele goale într-un bej mai închis. În timpul
-plasării, cele trei celule selectate pentru navă devin maro închis, iar după
-confirmare nava păstrează aceeași culoare.
+Paleta folosește fundalul maro foarte închis `#301909`, foaia antetului și a
+tablei în nuanța `#b3935d` și o textură subtilă de noise `#754d1c` pe antet
+și pe suprafața din jurul tablei. Celulele goale sunt `#754d1c`, iar
+coordonatele tablei sunt mai mari, cu bold și în culoarea `#301909`.
+Celulele selectate pentru navă și nava plasată devin `#301909`, fără litere
+`S` afișate pe navă. Previzualizarea se actualizează doar pentru celulele
+care se schimbă, ca să nu pâlpâie la mișcarea mouse-ului. Ecranul final
+afișează mesajul `Strategising Complete!`.
 
 ### Cum se folosește
 

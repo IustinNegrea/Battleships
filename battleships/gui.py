@@ -8,6 +8,7 @@ still hidden.
 
 from __future__ import annotations
 
+import random
 import tkinter as tk
 from typing import Callable, Dict, Optional, Tuple
 
@@ -21,36 +22,108 @@ from .models import (
 )
 from .placement import PlacementPhase, PlacementPreview, PlacementSession
 
-WINDOW_BG = "#7b5230"
-CARD_BG = "#f2e6cf"
+WINDOW_BG = "#301909"
+CARD_BG = "#b3935d"
 HEADER_BG = CARD_BG
 HEADER_FG = "#000000"
-TEXT_FG = "#2a1d12"
-MUTED_FG = "#5c4733"
-GRID_LINE = "#94765a"
-WATER_COLOR = "#c9ae87"
-WATER_ACTIVE = "#b99c74"
-SHIP_COLOR = "#5a3820"
-SHIP_TEXT = "#fff6e8"
-MISS_COLOR = "#b9a284"
-HIT_COLOR = "#a63d2f"
-PREVIEW_VALID = "#5a3820"
-ACCENT_BG = "#5a3820"
-ACCENT_ACTIVE_BG = "#472b18"
-BUTTON_FG = "#fff6e8"
-SECONDARY_BG = "#e2cfaf"
-SECONDARY_ACTIVE_BG = "#d2bc97"
-SECONDARY_FG = "#33200f"
+TEXT_FG = "#301909"
+MUTED_FG = "#4a2c10"
+COORD_FG = "#301909"
+NOISE_COLOR = "#754d1c"
+GRID_LINE = "#301909"
+WATER_COLOR = "#754d1c"
+WATER_ACTIVE = "#845925"
+SHIP_COLOR = "#301909"
+SHIP_TEXT = "#f2e6cf"
+MISS_COLOR = "#9a7a4f"
+HIT_COLOR = "#7a1f12"
+PREVIEW_VALID = SHIP_COLOR
+ACCENT_BG = "#301909"
+ACCENT_ACTIVE_BG = "#4a2c10"
+BUTTON_FG = "#f2e6cf"
+SECONDARY_BG = "#754d1c"
+SECONDARY_ACTIVE_BG = "#8a5f2b"
+SECONDARY_FG = "#f2e6cf"
 
-LABEL_GUTTER = 24
+LABEL_GUTTER = 34
+HOVER_LEAVE_DELAY_MS = 30
 
 TITLE_FONT = ("Segoe UI", 22, "bold")
 SUBTITLE_FONT = ("Segoe UI", 11)
 PLAYER_FONT = ("Segoe UI", 16, "bold")
 BODY_FONT = ("Segoe UI", 10)
 SMALL_FONT = ("Segoe UI", 9)
+COORD_FONT = ("Segoe UI", 12, "bold")
 CELL_FONT = ("Segoe UI", 11, "bold")
 BUTTON_FONT = ("Segoe UI", 10, "bold")
+
+
+class NoiseCanvas(tk.Canvas):
+    """Canvas that tiles a subtle paper-noise texture behind its content."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        background: str,
+        noise: str,
+        *,
+        tile_size: int = 64,
+        density: int = 90,
+        seed: int = 42,
+    ) -> None:
+        """Create the noise tile and tile it whenever the canvas resizes."""
+        super().__init__(
+            master,
+            bg=background,
+            bd=0,
+            highlightthickness=0,
+        )
+        self._tile_size = tile_size
+        self._tile = self._make_tile(
+            background,
+            noise,
+            tile_size,
+            density,
+            seed,
+        )
+        self.bind("<Configure>", self._redraw)
+
+    def _make_tile(
+        self,
+        background: str,
+        noise: str,
+        tile_size: int,
+        density: int,
+        seed: int,
+    ) -> tk.PhotoImage:
+        """Generate a repeatable noise tile as a PhotoImage."""
+        tile = tk.PhotoImage(
+            master=self,
+            width=tile_size,
+            height=tile_size,
+        )
+        tile.put(background, to=(0, 0, tile_size, tile_size))
+        generator = random.Random(seed)
+        for _ in range(density):
+            x = generator.randrange(tile_size)
+            y = generator.randrange(tile_size)
+            tile.put(noise, to=(x, y, x + 1, y + 1))
+        return tile
+
+    def _redraw(self, event: tk.Event) -> None:
+        """Repeat the noise tile over the visible canvas area."""
+        self.delete("noise")
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        for y in range(0, height, self._tile_size):
+            for x in range(0, width, self._tile_size):
+                self.create_image(
+                    x,
+                    y,
+                    image=self._tile,
+                    anchor="nw",
+                    tags="noise",
+                )
 
 
 class BoardGrid(tk.Frame):
@@ -110,8 +183,8 @@ class BoardGrid(tk.Frame):
                 header,
                 text=column_index_to_label(column),
                 bg=CARD_BG,
-                fg=MUTED_FG,
-                font=SMALL_FONT,
+                fg=COORD_FG,
+                font=COORD_FONT,
             ).place(relx=0.5, rely=0.5, anchor="center")
             self.grid_columnconfigure(
                 column + 1,
@@ -132,8 +205,8 @@ class BoardGrid(tk.Frame):
                 row_header,
                 text=str(row + 1),
                 bg=CARD_BG,
-                fg=MUTED_FG,
-                font=SMALL_FONT,
+                fg=COORD_FG,
+                font=COORD_FONT,
             ).place(relx=0.5, rely=0.5, anchor="center")
             self.grid_rowconfigure(
                 row + 1,
@@ -218,7 +291,7 @@ class BoardGrid(tk.Frame):
         if state is CellState.SHIP:
             background = SHIP_COLOR if show_ship else WATER_COLOR
             foreground = SHIP_TEXT if show_ship else TEXT_FG
-            text = "S" if show_ship else ""
+            text = ""
         elif state is CellState.HIT:
             background = HIT_COLOR
             foreground = SHIP_TEXT
@@ -241,17 +314,27 @@ class BoardGrid(tk.Frame):
         )
 
     def show_preview(self, preview: PlacementPreview) -> None:
-        """Color the cells occupied by a pending placement."""
-        self.clear_preview()
-        for coordinate in preview.cells:
-            button = self._buttons.get(coordinate)
-            if button is not None:
+        """Update only the cells changed by the pending placement preview."""
+        new_cells = tuple(
+            coordinate
+            for coordinate in preview.cells
+            if coordinate in self._buttons
+        )
+        old_cells = self._preview_cells
+        old_set = set(old_cells)
+        new_set = set(new_cells)
+        for coordinate in old_cells:
+            if coordinate not in new_set:
+                self._paint(coordinate)
+        for coordinate in new_cells:
+            if coordinate not in old_set:
+                button = self._buttons[coordinate]
                 button.configure(
                     bg=PREVIEW_VALID,
                     activebackground=PREVIEW_VALID,
                     text="",
                 )
-        self._preview_cells = preview.cells
+        self._preview_cells = new_cells
 
     def clear_preview(self) -> None:
         """Restore preview cells to the underlying board colors."""
@@ -275,6 +358,7 @@ class BattleshipApp(tk.Tk):
         self._player_var = tk.StringVar()
         self._cells_var = tk.StringVar()
         self._hover_coordinate: Optional[Coordinate] = None
+        self._leave_job: Optional[str] = None
         self._board_views: Dict[str, BoardGrid] = {}
         self._hide_button: Optional[tk.Button] = None
         self._orientation_button: Optional[tk.Button] = None
@@ -293,6 +377,17 @@ class BattleshipApp(tk.Tk):
 
         header = tk.Frame(container, bg=HEADER_BG, padx=18, pady=14)
         header.pack(fill="x")
+        self._header_noise = NoiseCanvas(
+            header,
+            HEADER_BG,
+            NOISE_COLOR,
+        )
+        self._header_noise.place(
+            x=0,
+            y=0,
+            relwidth=1,
+            relheight=1,
+        )
         tk.Label(
             header,
             text="BATTLESHIPS",
@@ -372,11 +467,12 @@ class BattleshipApp(tk.Tk):
         self._hide_button.grid(row=0, column=1, padx=(12, 0))
         self._hide_button.grid_remove()
 
-        self._board_host = tk.Frame(screen, bg=CARD_BG)
+        self._board_host = NoiseCanvas(screen, CARD_BG, NOISE_COLOR)
         self._board_host.pack(fill="both", expand=True, pady=(4, 8))
         self._board_host.bind(
             "<Configure>",
             self._on_board_host_configure,
+            add="+",
         )
         for player in self._session.players:
             view = BoardGrid(
@@ -427,7 +523,7 @@ class BattleshipApp(tk.Tk):
 
         tk.Label(
             center,
-            text="PLASARE COMPLETĂ",
+            text="Strategising Complete!",
             bg=CARD_BG,
             fg=HEADER_FG,
             font=TITLE_FONT,
@@ -539,6 +635,21 @@ class BattleshipApp(tk.Tk):
             cell.to_algebraic(self._session.board_size) for cell in cells
         )
 
+    def _cancel_leave_job(self) -> None:
+        """Cancel a pending delayed hover-clear callback."""
+        if self._leave_job is not None:
+            self.after_cancel(self._leave_job)
+            self._leave_job = None
+
+    def _finish_hover_leave(self) -> None:
+        """Clear the preview after the pointer has really left the board."""
+        self._leave_job = None
+        if (
+            self._session.phase is PlacementPhase.PLACING
+            and self._hover_coordinate is None
+        ):
+            self._clear_hover_preview()
+
     def _clear_hover_preview(self) -> None:
         """Remove the unplaced ship preview and its cell list."""
         self._hover_coordinate = None
@@ -565,6 +676,7 @@ class BattleshipApp(tk.Tk):
 
     def _show_placement_screen(self) -> None:
         """Show the active player's board and reset the placement controls."""
+        self._cancel_leave_job()
         if self._hide_button is not None:
             self._hide_button.grid_remove()
         if self._orientation_button is not None:
@@ -584,18 +696,25 @@ class BattleshipApp(tk.Tk):
 
     def _on_cell_enter(self, coordinate: Coordinate) -> None:
         """Show the placement preview under the pointer."""
+        self._cancel_leave_job()
         self._show_hover_preview(coordinate)
 
     def _on_cell_leave(self) -> None:
-        """Remove the unplaced ship when the pointer leaves the board."""
+        """Delay clearing so moving between cells does not flicker."""
         if self._session.phase is not PlacementPhase.PLACING:
             return
-        self._clear_hover_preview()
+        self._hover_coordinate = None
+        self._cancel_leave_job()
+        self._leave_job = self.after(
+            HOVER_LEAVE_DELAY_MS,
+            self._finish_hover_leave,
+        )
 
     def _on_cell_click(self, coordinate: Coordinate) -> None:
         """Place the active player's ship at the clamped clicked cell."""
         if self._session.phase is not PlacementPhase.PLACING:
             return
+        self._cancel_leave_job()
         clamped = self._clamp_start(coordinate)
         try:
             ship = self._session.place(clamped)
@@ -625,6 +744,7 @@ class BattleshipApp(tk.Tk):
             self._session.toggle_orientation()
         except BattleshipError:
             return
+        self._cancel_leave_job()
         if self._hover_coordinate is not None:
             self._show_hover_preview(self._hover_coordinate)
         else:
@@ -637,6 +757,7 @@ class BattleshipApp(tk.Tk):
 
     def _hide_board(self) -> None:
         """Hide the board and advance to the privacy or completion screen."""
+        self._cancel_leave_job()
         try:
             self._session.hide_screen()
         except BattleshipError:
@@ -685,6 +806,7 @@ class BattleshipApp(tk.Tk):
 
     def _exit_app(self) -> None:
         """Close the Tkinter application."""
+        self._cancel_leave_job()
         self.destroy()
 
 
