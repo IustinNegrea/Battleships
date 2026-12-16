@@ -1,9 +1,8 @@
-# Battleships — Phase 1: Core model & rules
+# Battleships — Phase 2: GUI scaffolding & ship placement
 
-Implementare Python, fără interfață grafică, pentru regulile de bază ale
-jocului Battleships. Modelul poate fi folosit ulterior de orice CLI sau GUI,
-deoarece nu conține cod de input/output și nu depinde de o singură formă de
-afișare.
+Proiect Python pentru jocul Battleships. Phase 1 oferă un model
+UI-agnostic pentru reguli, iar Phase 2 adaugă interfața Tkinter pentru
+plasarea interactivă și confidențială a navelor.
 
 ## Stare proiect
 
@@ -15,7 +14,14 @@ afișare.
   - [x] Turn-neutral game logic
   - [x] Board state inspection helpers
   - [x] Script demonstrativ funcțional, fără GUI
-- [ ] Phase 2 (următoarea etapă)
+- [x] Phase 2 — GUI scaffolding & ship placement
+  - [x] Fereastră Tkinter cu două grile 10×10 (Player A / Player B)
+  - [x] Plasare interactivă prin click, cu previzualizare
+  - [x] Toggle orientare orizontală/verticală (buton și tasta `R`)
+  - [x] Ecran de confidențialitate „Hide screen / Next player”
+  - [x] Validarea limitelor și a celulelor deja ocupate
+  - [x] Table ascunse între jucători și după terminarea plasării
+  - [x] Teste pentru fluxul de plasare
 
 ## Reguli și convenții
 
@@ -27,6 +33,10 @@ afișare.
 - Nava este plasată pornind de la un capăt: orizontal înspre dreapta sau
   vertical în jos. Dacă orice celulă ar ieși din tablă, plasarea este
   respinsă cu `InvalidPlacementError`.
+- Previzualizarea din GUI verifică limitele tablei și celulele ocupate.
+  Modelul Phase 1 are o singură navă pe tablă, deci suprapunerea nu poate
+  apărea în jocul curent; verificarea este inclusă în flux pentru o viitoare
+  extindere cu mai multe nave.
 - Toate celulele navei trebuie lovite pentru ca nava să fie scufundată.
   Rezultatul fiecărei lovituri este `MISS`, `HIT` sau `SUNK`.
 - O celulă deja țintită nu poate fi țintită din nou; se ridică
@@ -60,6 +70,37 @@ assert coordinate == Coordinate(2, 1)
 assert coordinate.to_algebraic() == "B3"
 ```
 
+## Interfața grafică Phase 2
+
+Aplicația creează două grile `BoardGrid` de 10×10, câte una pentru fiecare
+jucător, dar afișează **doar tabla jucătorului activ**. Cealaltă rămâne
+ascunsă în fereastră până la momentul potrivit.
+
+### Cum se folosește
+
+1. Pornește aplicația:
+   ```powershell
+   py main.py
+   ```
+2. **Player A** vede tabla goală. Treci cu mouse-ul peste o celulă pentru
+   previzualizare:
+   - verde = plasare validă;
+   - roșu = plasare invalidă (de exemplu, nava ar ieși din tablă).
+3. Apasă butonul **„Rotește nava (R)”** sau tasta `R` pentru a schimba
+   orientarea între orizontală și verticală.
+4. Apasă pe celula de start pentru a plasa nava. Butonul
+   **„Hide screen / Next player”** devine disponibil.
+5. Apasă **„Hide screen / Next player”**. Ambele table sunt ascunse, iar
+   ecranul de confidențialitate afișează cui trebuie predat calculatorul.
+6. **Player B** apasă **„Sunt Player B — arată tabla mea”** și își plasează
+   nava la fel ca Player A.
+7. După ce și Player B plasează nava, apasă **„Hide screen / Finalizează”**.
+   Ecranul final confirmă că ambele nave sunt plasate și tablele rămân
+   ascunse. De aici se poate reîncepe plasarea sau închide aplicația.
+
+Orice plasare invalidă este respinsă cu un mesaj în bara de status, iar
+starea tablei rămâne neschimbată.
+
 ## Structura proiectului
 
 ```text
@@ -69,37 +110,41 @@ Battleships/
 │   ├── errors.py        # excepții specifice domeniului
 │   ├── models.py        # Coordinate, Orientation, Ship, ShotResult, CellState
 │   ├── board.py         # plasare, lovituri, verificări, randare text
-│   └── game.py          # BattleshipGame: două table, reguli comune
+│   ├── game.py          # BattleshipGame: două table, reguli comune
+│   ├── placement.py     # fluxul UI-agnostic de plasare Phase 2
+│   └── gui.py           # fereastra Tkinter și grilele 10×10
 ├── tests/
 │   ├── __init__.py
 │   ├── test_models.py
 │   ├── test_board.py
-│   └── test_game.py
+│   ├── test_game.py
+│   └── test_placement.py
+├── main.py              # punctul de pornire pentru GUI
 ├── phase1_demo.py       # script funcțional mic, fără GUI
 ├── README.md
 └── .gitignore
 ```
 
-## Rulare
+## Rulare și testare
 
 Din rădăcina proiectului (pe Windows, dacă `python` nu este în PATH, folosește
 `py`):
 
 ```powershell
+# Interfața grafică Phase 2
+py main.py
+
+# Demonstrația Phase 1, fără GUI
 py phase1_demo.py
-```
 
-Rezultatul scriptului demonstrează plasarea navelor, o lovitură `hit`, o
-lovitură `miss`, respingerea unei ținte duplicate, o lovitură `sunk`,
-scufundarea navei și desemnarea câștigătorului.
-
-Rulează toate testele unitare:
-
-```powershell
+# Toate testele unitare (92 de teste)
 py -m unittest discover -v
 ```
 
-## Exemplu de utilizare
+Tkinter face parte din biblioteca standard Python și nu necesită instalare
+suplimentară. Testele unitare nu deschid fereastra Tkinter.
+
+## Exemplu de utilizare a modelului
 
 ```python
 from battleships import BattleshipGame, DuplicateShotError
@@ -167,6 +212,30 @@ print(game.winner)                        # Player 1
 - proprietăți: `players`, `boards` (vedere read-only), `board_size`,
   `ship_length`, `is_ready`, `is_game_over`, `winner`.
 
+### `PlacementSession`
+
+- creează jocul și gestionează fluxul secvențial A → ascundere → B → final;
+- `preview(start)` — întoarce `PlacementPreview` fără a modifica tabla;
+- `place(start)` — plasează nava jucătorului activ;
+- `toggle_orientation()` — schimbă orientarea între orizontală și verticală;
+- `hide_screen()` — trece la ecranul de confidențialitate sau la final;
+- `begin_next_player()` — afișează tabla lui Player B;
+- `reset()` — pornește o plasare nouă cu table goale;
+- proprietăți: `game`, `players`, `phase`, `active_player`, `next_player`,
+  `board`, `board_size`, `ship_length`, `orientation`, `is_complete`,
+  `is_handoff`.
+
+Fazele sunt descrise de `PlacementPhase`: `PLACING`, `PLACED`, `HANDOFF`,
+`COMPLETE`. Codul din `placement.py` nu depinde de Tkinter, deci poate fi
+testat fără afișaj.
+
+### `battleships.gui`
+
+- `BoardGrid` — grila 10×10 cu butoane, previzualizare și culori de stare;
+- `BattleshipApp` — fereastra principală cu cele trei ecrane (plasare,
+  confidențialitate, finalizare);
+- `run()` — creează aplicația și pornește `mainloop()`.
+
 ## Excepții
 
 Toate excepțiile specifice moștenesc `BattleshipError`:
@@ -174,7 +243,7 @@ Toate excepțiile specifice moștenesc `BattleshipError`:
 | Excepție | Când este ridicată |
 | --- | --- |
 | `InvalidCoordinateError` | coordonată malformată sau în afara tablei |
-| `InvalidPlacementError` | navă care nu încape, orientare necunoscută etc. |
+| `InvalidPlacementError` | navă care nu încape, orientare necunoscută, acțiune în faza greșită |
 | `ShipAlreadyPlacedError` | a doua navă pe aceeași tablă |
 | `InvalidShotError` | lovitură înainte ca ambele nave să fie plasate |
 | `DuplicateShotError` | țintă deja lovită |
@@ -193,7 +262,10 @@ necesare dependențe externe. Acoperă:
 - prevenirea țintelor duplicate și nemodificarea istoricului la eroare;
 - verificările de stare și randarea text;
 - configurarea jocului, jucători necunoscuți, pregătirea și sfârșitul jocului;
-- caracterul turn-neutral și scenariul funcțional complet din `phase1_demo.py`.
+- caracterul turn-neutral și scenariul funcțional complet din `phase1_demo.py`;
+- previzualizarea plasării, rotația și respingerea plasărilor invalide;
+- fluxul complet Player A → ecran ascuns → Player B → finalizare;
+- blocarea acțiunilor în faza greșită și resetarea sesiunii.
 
 ## Git
 
@@ -202,6 +274,12 @@ commit al proiectului este:
 
 ```text
 Phase 1 - Core model and rules
+```
+
+Phase 2 este commit-uită separat:
+
+```text
+Phase 2 - GUI scaffolding and ship placement
 ```
 
 Commit-urile pentru etapele următoare vor fi adăugate pe măsură ce fazele

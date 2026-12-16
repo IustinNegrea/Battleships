@@ -1,9 +1,10 @@
-"""UI-agnostic Battleships core model.
+"""Battleships core model and UI-agnostic placement flow.
 
 Phase 1 provides the rules layer: coordinates, one fixed-length ship per
 player, placement validation, shot tracking, hit/miss/sunk detection,
-turn-neutral firing and board inspection helpers. It has no GUI or console
-input loop; see ``phase1_demo.py`` for a small functional example.
+turn-neutral firing and board inspection helpers. Phase 2 adds the
+sequential :class:`PlacementSession` used by the Tkinter interface, which
+lives separately in :mod:`battleships.gui`.
 """
 
 from .board import Board
@@ -28,6 +29,12 @@ from .models import (
     Ship,
     ShotResult,
 )
+from .placement import (
+    DEFAULT_PLACEMENT_PLAYERS,
+    PlacementPhase,
+    PlacementPreview,
+    PlacementSession,
+)
 
 __all__ = [
     "BattleshipError",
@@ -37,6 +44,7 @@ __all__ = [
     "Coordinate",
     "CoordinateLike",
     "DEFAULT_BOARD_SIZE",
+    "DEFAULT_PLACEMENT_PLAYERS",
     "DEFAULT_PLAYER_NAMES",
     "DEFAULT_SHIP_LENGTH",
     "DuplicateShotError",
@@ -45,6 +53,9 @@ __all__ = [
     "InvalidPlacementError",
     "InvalidShotError",
     "Orientation",
+    "PlacementPhase",
+    "PlacementPreview",
+    "PlacementSession",
     "Ship",
     "ShipAlreadyPlacedError",
     "ShotResult",
