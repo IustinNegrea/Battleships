@@ -1,10 +1,11 @@
-# Battleships — Phase 3: Turn-based firing & feedback
+# Battleships — Phase 4: Win condition & polish
 
 Proiect Python pentru jocul Battleships. Phase 1 oferă un model
 UI-agnostic pentru reguli, Phase 2 adaugă interfața Tkinter pentru
-plasarea interactivă și confidențială a navelor, iar Phase 3 completează
+plasarea interactivă și confidențială a navelor, Phase 3 completează
 jocul cu tragerea pe rânduri, feedback imediat și blocarea celulelor
-deja lovite.
+deja lovite, iar Phase 4 adaugă meniul de start, opțiunile de afișare,
+opțiunea de `Surrender`, dialogul de câștigător și reluarea meciului.
 
 ## Stare proiect
 
@@ -33,6 +34,12 @@ deja lovite.
   - [x] Zonă de status cu jucătorul activ și rezultatul loviturii
   - [x] Tranziție `READY` între ture și ecran de câștigător
   - [x] Teste pentru managerul de ture și fluxul de tragere
+- [x] Phase 4 — Win condition & minimal polish
+  - [x] Meniu de start (`START`, `OPTIONS`, `EXIT`) și ecran `OPTIONS` (Fullscreen / reguli)
+  - [x] Dialog modal de câștigător cu `Restart match` și `Quit`
+  - [x] Buton `Surrender` în timpul turei active
+  - [x] Confirmarea tranzițiilor între jucători și cu tasta `Enter`
+  - [x] Resetare completă a tablelor și stării la reluarea meciului
 
 ## Reguli și convenții
 
@@ -302,9 +309,10 @@ testat fără afișaj.
   trece imediat la celălalt jucător; după o lovitură câștigătoare faza devine
   `GAME_OVER`;
 - `begin_turn()` — confirmă `READY` și pornește tura jucătorului activ;
+- `surrender()` — încheie meciul prematur în favoarea adversarului;
 - proprietăți: `game`, `players`, `board_size`, `phase`, `active_player`,
   `opponent`, `target_board`, `last_shot`, `shots_fired`, `winner`,
-  `is_firing`, `is_handoff`, `is_game_over`.
+  `surrendered_by`, `is_firing`, `is_handoff`, `is_game_over`.
 
 Fazele sunt descrise de `FiringPhase`: `FIRING`, `HANDOFF`, `GAME_OVER`.
 `ShotOutcome` păstrează detalii despre ultima lovitură: `shooter`, `target`,

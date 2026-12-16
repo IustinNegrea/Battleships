@@ -223,6 +223,32 @@ class FiringGameOverTests(unittest.TestCase):
         self.assertEqual(session.active_player, "Player B")
         self.assertEqual(session.shots_fired, 6)
 
+    def test_active_player_can_surrender_during_turn(self) -> None:
+        """Test that surrendering ends the match in favor of the opponent."""
+        game = make_ready_game()
+        session = FiringSession(game)
+        session.fire("A1")
+        session.begin_turn()
+        winner = session.surrender()
+        self.assertEqual(winner, "Player A")
+        self.assertIs(session.phase, FiringPhase.GAME_OVER)
+        self.assertTrue(session.is_game_over)
+        self.assertEqual(session.winner, "Player A")
+        self.assertEqual(session.surrendered_by, "Player B")
+        with self.assertRaises(GameOverError):
+            session.surrender()
+        with self.assertRaises(GameOverError):
+            session.fire("B2")
+
+    def test_surrender_requires_firing_phase(self) -> None:
+        """Test that surrender is rejected during handoff."""
+        game = make_ready_game()
+        session = FiringSession(game)
+        session.fire("A1")
+        self.assertIs(session.phase, FiringPhase.HANDOFF)
+        with self.assertRaises(InvalidShotError):
+            session.surrender()
+
 
 if __name__ == "__main__":
     unittest.main()

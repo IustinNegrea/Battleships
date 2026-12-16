@@ -91,6 +91,8 @@ class FiringSession:
         self._phase = FiringPhase.FIRING
         self._last_shot: Optional[ShotOutcome] = None
         self._shots_fired = 0
+        self._winner: Optional[str] = None
+        self._surrendered_by: Optional[str] = None
 
     @property
     def game(self) -> BattleshipGame:
@@ -160,7 +162,14 @@ class FiringSession:
     @property
     def winner(self) -> Optional[str]:
         """Winner's name, or None while the game is still running."""
+        if self._winner is not None:
+            return self._winner
         return self._game.winner
+
+    @property
+    def surrendered_by(self) -> Optional[str]:
+        """Name of the player who surrendered, if the match ended early."""
+        return self._surrendered_by
 
     def fire(self, target: CoordinateLike) -> ShotResult:
         """Fire at the opponent's board and advance the turn order.
@@ -198,6 +207,7 @@ class FiringSession:
         if self._game.is_game_over:
             next_player: Optional[str] = None
             self._phase = FiringPhase.GAME_OVER
+            self._winner = self._game.winner
         else:
             next_player = board_owner
             self._active_index = 1 - self._active_index
@@ -228,3 +238,26 @@ class FiringSession:
             )
         self._phase = FiringPhase.FIRING
         return self.active_player
+
+    def surrender(self) -> str:
+        """End the match early by surrendering the active player's turn.
+
+        Returns:
+            The opponent's name, who wins the match.
+
+        Raises:
+            GameOverError: If the match is already over.
+            InvalidShotError: If the session is waiting in ``HANDOFF``.
+        """
+        if self._phase is FiringPhase.GAME_OVER:
+            raise GameOverError("The game is already over.")
+        if self._phase is not FiringPhase.FIRING:
+            raise InvalidShotError(
+                "Only the active player can surrender during their turn."
+            )
+        loser = self.active_player
+        winner = self.opponent
+        self._surrendered_by = loser
+        self._winner = winner
+        self._phase = FiringPhase.GAME_OVER
+        return winner

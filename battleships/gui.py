@@ -1,11 +1,10 @@
-"""Tkinter interface for concealed placement and turn-based firing.
+"""Tkinter interface for the complete Battleships match flow.
 
-The window creates two 10x10 board grids and shows only the active player's
-grid during placement. After the first placement, a privacy screen hides the
-board and asks for the next player. Phase 3 adds the firing screen: players
-alternate clicking cells on the opponent's hidden-ship board, fired cells
-receive persistent hit/miss markers and are locked, and a status area shows
-whose turn it is plus immediate shot feedback.
+The window opens on a start menu with START, OPTIONS and EXIT actions. START
+begins a fresh match: each player places one hidden ship, then players
+alternate clicking cells on the opponent's board. Fired cells receive
+persistent hit/miss markers and are locked. Sinking the enemy ship ends the
+match and opens a modal winner dialog offering a restart or an exit.
 """
 
 from __future__ import annotations
@@ -71,6 +70,14 @@ COORD_FONT = ("Segoe UI", 12, "bold")
 CELL_FONT = ("Segoe UI", 11, "bold")
 STATUS_FONT = ("Segoe UI", 11)
 BUTTON_FONT = ("Segoe UI", 10, "bold")
+MENU_TITLE_FONT = ("Segoe UI", 40, "bold")
+MENU_SUBTITLE_FONT = ("Segoe UI", 13)
+MENU_BUTTON_FONT = ("Segoe UI", 14, "bold")
+DIALOG_TITLE_FONT = ("Segoe UI", 24, "bold")
+
+MENU_TITLE_OFFSET = 0.26
+DIALOG_WIDTH = 460
+DIALOG_HEIGHT = 300
 
 
 class NoiseCanvas(tk.Canvas):
@@ -927,7 +934,7 @@ class BattleshipApp(tk.Tk):
     def __init__(self) -> None:
         """Create the window, sessions and all screens."""
         super().__init__()
-        self.title("Battleships — Phase 3")
+        self.title("Battleships — Phase 4")
         self.geometry("780x860")
         self.minsize(700, 780)
         self.configure(bg=WINDOW_BG)
@@ -947,8 +954,19 @@ class BattleshipApp(tk.Tk):
         self._turn_item: Optional[int] = None
         self._fire_status_item: Optional[int] = None
         self._ready_button: Optional[RoundedButton] = None
-        self._play_again_button: Optional[RoundedButton] = None
-        self._fire_exit_button: Optional[RoundedButton] = None
+        self._surrender_button: Optional[RoundedButton] = None
+        self._current_screen: Optional[PaperCanvas] = None
+        self._menu_title_item: Optional[int] = None
+        self._menu_subtitle_item: Optional[int] = None
+        self._menu_rule_item: Optional[int] = None
+        self._menu_footer_item: Optional[int] = None
+        self._options_title_item: Optional[int] = None
+        self._options_rules_item: Optional[int] = None
+        self._fullscreen_button: Optional[RoundedButton] = None
+        self._fullscreen = False
+        self._winner_dialog: Optional[tk.Toplevel] = None
+        self._winner_restart_button: Optional[RoundedButton] = None
+        self._winner_quit_button: Optional[RoundedButton] = None
         self._hide_button_visible = False
         self._complete_title_offset = 85
         self._board_top = 96
@@ -957,7 +975,11 @@ class BattleshipApp(tk.Tk):
         self._build_ui()
         self.bind("<r>", self._handle_rotate_key)
         self.bind("<R>", self._handle_rotate_key)
-        self._show_placement_screen()
+        self.bind("<Return>", self._handle_enter_key)
+        self.bind("<KP_Enter>", self._handle_enter_key)
+        self.bind("<F11>", self._handle_fullscreen_key)
+        self.bind("<Escape>", self._handle_escape_key)
+        self._show_menu()
 
     def _build_ui(self) -> None:
         """Build the noisy background, header and switchable screens."""
@@ -970,13 +992,6 @@ class BattleshipApp(tk.Tk):
         self._screen_container = self._background
 
         self._header = PaperCanvas(self._background)
-        self._header.place(
-            x=OUTER_MARGIN,
-            y=HEADER_TOP,
-            relwidth=1.0,
-            width=-(2 * OUTER_MARGIN),
-            height=HEADER_HEIGHT,
-        )
         self._header.create_text(
             18,
             12,
@@ -989,17 +1004,30 @@ class BattleshipApp(tk.Tk):
         self._header.create_text(
             18,
             52,
-            text="Phase 3 — Place ships, then fire by turns",
+            text="Phase 4 — Sink the enemy ship to win",
             anchor="nw",
             fill=HEADER_FG,
             font=SUBTITLE_FONT,
             tags="content",
         )
 
+        self._menu_screen = self._build_menu_screen()
+        self._options_screen = self._build_options_screen()
         self._placement_screen = self._build_placement_screen()
         self._privacy_screen = self._build_privacy_screen()
         self._complete_screen = self._build_complete_screen()
         self._firing_screen = self._build_firing_screen()
+
+        for screen in (self._menu_screen, self._options_screen):
+            screen.place(
+                x=OUTER_MARGIN,
+                y=HEADER_TOP,
+                relwidth=1.0,
+                width=-(2 * OUTER_MARGIN),
+                relheight=1.0,
+                height=-(HEADER_TOP + BOTTOM_MARGIN),
+            )
+
         screen_top = HEADER_TOP + HEADER_HEIGHT + SCREEN_GAP
         for screen in (
             self._placement_screen,
@@ -1015,6 +1043,192 @@ class BattleshipApp(tk.Tk):
                 relheight=1.0,
                 height=-(screen_top + BOTTOM_MARGIN),
             )
+
+    def _place_header(self) -> None:
+        """Place the game header above the play screens."""
+        self._header.place(
+            x=OUTER_MARGIN,
+            y=HEADER_TOP,
+            relwidth=1.0,
+            width=-(2 * OUTER_MARGIN),
+            height=HEADER_HEIGHT,
+        )
+        tk.Misc.tkraise(self._header)
+
+    def _build_menu_screen(self) -> PaperCanvas:
+        """Build the start menu with START, OPTIONS and EXIT actions."""
+        screen = PaperCanvas(self._background)
+        self._menu_title_item = screen.create_text(
+            0,
+            0,
+            text="BATTLESHIPS",
+            anchor="center",
+            fill=HEADER_FG,
+            font=MENU_TITLE_FONT,
+            tags="content",
+        )
+        self._menu_subtitle_item = screen.create_text(
+            0,
+            0,
+            text="Two players. One screen. No mercy.",
+            anchor="center",
+            fill=MUTED_FG,
+            font=MENU_SUBTITLE_FONT,
+            tags="content",
+        )
+        self._menu_rule_item = screen.create_line(
+            0,
+            0,
+            0,
+            0,
+            fill=MUTED_FG,
+            width=1,
+            tags="content",
+        )
+        self._menu_footer_item = screen.create_text(
+            0,
+            0,
+            text="Hide your ship. Hunt the enemy.",
+            anchor="center",
+            fill=MUTED_FG,
+            font=SMALL_FONT,
+            tags="content",
+        )
+        start = self._make_button(
+            screen,
+            "START",
+            self._start_game,
+        )
+        start.configure(font=MENU_BUTTON_FONT, padx=42, pady=10)
+        options = self._make_button(
+            screen,
+            "OPTIONS",
+            self._show_options,
+            secondary=True,
+        )
+        options.configure(font=MENU_BUTTON_FONT, padx=42, pady=10)
+        exit_button = self._make_button(
+            screen,
+            "EXIT",
+            self._exit_app,
+            secondary=True,
+        )
+        exit_button.configure(font=MENU_BUTTON_FONT, padx=42, pady=10)
+        start_height = start.winfo_reqheight()
+        spacing = 12
+        start.place(relx=0.5, rely=0.5, anchor="center", y=8)
+        options.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            y=8 + start_height + spacing,
+        )
+        exit_button.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            y=8 + 2 * (start_height + spacing),
+        )
+        screen.bind("<Configure>", self._on_menu_configure, add="+")
+        return screen
+
+    def _on_menu_configure(self, event: tk.Event) -> None:
+        """Center the menu title, tagline, rule and footer."""
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        title_y = height * MENU_TITLE_OFFSET
+        center_x = width / 2.0
+        if self._menu_title_item is not None:
+            self._menu_screen.coords(
+                self._menu_title_item,
+                center_x,
+                title_y,
+            )
+        if self._menu_subtitle_item is not None:
+            self._menu_screen.coords(
+                self._menu_subtitle_item,
+                center_x,
+                title_y + 48,
+            )
+        if self._menu_rule_item is not None:
+            self._menu_screen.coords(
+                self._menu_rule_item,
+                center_x - 110,
+                title_y + 78,
+                center_x + 110,
+                title_y + 78,
+            )
+        if self._menu_footer_item is not None:
+            self._menu_screen.coords(
+                self._menu_footer_item,
+                center_x,
+                height - 28,
+            )
+        self._menu_screen.tag_raise("content")
+
+    def _build_options_screen(self) -> PaperCanvas:
+        """Build a small options screen with a display toggle and rules."""
+        screen = PaperCanvas(self._background)
+        self._options_title_item = screen.create_text(
+            0,
+            56,
+            text="OPTIONS",
+            anchor="center",
+            fill=HEADER_FG,
+            font=TITLE_FONT,
+            tags="content",
+        )
+        self._fullscreen_button = self._make_button(
+            screen,
+            "Fullscreen: Off",
+            self._toggle_fullscreen,
+        )
+        self._fullscreen_button.place(
+            relx=0.5,
+            rely=0.44,
+            anchor="center",
+        )
+        self._options_rules_item = screen.create_text(
+            0,
+            0,
+            text=(
+                "Each player hides one ship on a 10 × 10 board.\n"
+                "Players alternate shots. Sink the enemy ship to win."
+            ),
+            anchor="center",
+            justify="center",
+            width=520,
+            fill=TEXT_FG,
+            font=BODY_FONT,
+            tags="content",
+        )
+        back = self._make_button(
+            screen,
+            "Back",
+            self._show_menu,
+            secondary=True,
+        )
+        back.place(relx=0.5, rely=0.82, anchor="center")
+        screen.bind("<Configure>", self._on_options_configure, add="+")
+        return screen
+
+    def _on_options_configure(self, event: tk.Event) -> None:
+        """Center the options title and rules text."""
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        if self._options_title_item is not None:
+            self._options_screen.coords(
+                self._options_title_item,
+                width / 2.0,
+                56,
+            )
+        if self._options_rules_item is not None:
+            self._options_screen.coords(
+                self._options_rules_item,
+                width / 2.0,
+                height * 0.62,
+            )
+        self._options_screen.tag_raise("content")
 
     def _build_placement_screen(self) -> PaperCanvas:
         """Build the screen used for the active player's placement."""
@@ -1234,16 +1448,11 @@ class BattleshipApp(tk.Tk):
             "",
             self._begin_next_firing_turn,
         )
-        self._play_again_button = self._make_button(
+        self._surrender_button = self._make_button(
             screen,
-            "Play again",
-            self._restart,
+            "Surrender",
+            self._surrender_match,
             secondary=True,
-        )
-        self._fire_exit_button = self._make_button(
-            screen,
-            "Close",
-            self._exit_app,
         )
         self._fire_board_host = NoiseCanvas(
             screen,
@@ -1289,17 +1498,24 @@ class BattleshipApp(tk.Tk):
             self._layout_active_fire_board()
 
     def _place_firing_actions(self) -> None:
-        """Show ready or end-game buttons above the firing board."""
-        for button in (
-            self._ready_button,
-            self._play_again_button,
-            self._fire_exit_button,
-        ):
-            if button is not None:
-                button.place_forget()
+        """Show the active firing action button above the firing board."""
+        if self._ready_button is not None:
+            self._ready_button.place_forget()
+        if self._surrender_button is not None:
+            self._surrender_button.place_forget()
         if self._firing is None:
             return
         if (
+            self._firing.phase is FiringPhase.FIRING
+            and self._surrender_button is not None
+        ):
+            self._surrender_button.place(
+                relx=1.0,
+                x=-18,
+                y=14,
+                anchor="ne",
+            )
+        elif (
             self._firing.phase is FiringPhase.HANDOFF
             and self._ready_button is not None
         ):
@@ -1312,23 +1528,6 @@ class BattleshipApp(tk.Tk):
                 y=14,
                 anchor="ne",
             )
-        elif self._firing.phase is FiringPhase.GAME_OVER:
-            if self._fire_exit_button is None:
-                return
-            exit_width = self._fire_exit_button.winfo_reqwidth()
-            self._fire_exit_button.place(
-                relx=1.0,
-                x=-18,
-                y=14,
-                anchor="ne",
-            )
-            if self._play_again_button is not None:
-                self._play_again_button.place(
-                    relx=1.0,
-                    x=-18 - exit_width - 10,
-                    y=14,
-                    anchor="ne",
-                )
 
     def _start_firing(self) -> None:
         """Create the firing session after both ships were placed."""
@@ -1423,14 +1622,21 @@ class BattleshipApp(tk.Tk):
                 f"{last.shooter}: {result_word} at {label}! "
                 "Press READY to continue."
             )
-        elif firing.phase is FiringPhase.GAME_OVER and last is not None:
-            winner = firing.winner or last.shooter
-            loser = firing.game.opponent_of(winner)
-            label = last.target.to_algebraic(firing.board_size)
-            turn_text = f"{winner} wins!"
-            status_text = (
-                f"{last.shooter} sank {loser}'s ship at {label}!"
+        elif firing.phase is FiringPhase.GAME_OVER:
+            winner = firing.winner or (
+                last.shooter if last is not None else firing.active_player
             )
+            loser = firing.game.opponent_of(winner)
+            turn_text = f"{winner} wins!"
+            if firing.surrendered_by is not None:
+                status_text = f"{firing.surrendered_by} surrendered!"
+            elif last is not None:
+                label = last.target.to_algebraic(firing.board_size)
+                status_text = (
+                    f"{last.shooter} sank {loser}'s ship at {label}!"
+                )
+            else:
+                status_text = ""
         else:
             turn_text = ""
             status_text = ""
@@ -1460,6 +1666,8 @@ class BattleshipApp(tk.Tk):
             return
         self._render_firing_board()
         self._update_firing_header()
+        if self._firing.phase is FiringPhase.GAME_OVER:
+            self._show_winner_dialog()
 
     def _begin_next_firing_turn(self) -> None:
         """Reveal the next player's target board after a handoff."""
@@ -1472,6 +1680,19 @@ class BattleshipApp(tk.Tk):
             return
         self._render_firing_board()
         self._update_firing_header()
+
+    def _surrender_match(self) -> None:
+        """End the match early when the active player surrenders."""
+        if self._firing is None or not self._firing.is_firing:
+            return
+        try:
+            self._firing.surrender()
+        except BattleshipError:
+            self.bell()
+            return
+        self._render_firing_board()
+        self._update_firing_header()
+        self._show_winner_dialog()
 
     def _ignore_cell_hover(self, _coordinate: Coordinate) -> None:
         """Ignore hover events on the firing board."""
@@ -1510,8 +1731,173 @@ class BattleshipApp(tk.Tk):
 
     def _show_screen(self, screen: PaperCanvas) -> None:
         """Raise the requested screen above the other stacked screens."""
+        self._current_screen = screen
         tk.Misc.tkraise(screen)
+        self.focus_set()
         self.update_idletasks()
+
+    def _show_menu(self) -> None:
+        """Hide the game header and raise the start menu."""
+        self._close_winner_dialog()
+        self._header.place_forget()
+        self._show_screen(self._menu_screen)
+
+    def _show_options(self) -> None:
+        """Raise the options screen and refresh its toggle label."""
+        self._update_fullscreen_button()
+        self._show_screen(self._options_screen)
+
+    def _start_game(self) -> None:
+        """Start a fresh match from the menu."""
+        self._place_header()
+        self._restart()
+
+    def _toggle_fullscreen(self) -> None:
+        """Switch the window between windowed and fullscreen mode."""
+        self._fullscreen = not self._fullscreen
+        self.attributes("-fullscreen", self._fullscreen)
+        self._update_fullscreen_button()
+
+    def _update_fullscreen_button(self) -> None:
+        """Keep the fullscreen toggle label in sync with the window state."""
+        if self._fullscreen_button is None:
+            return
+        state = "On" if self._fullscreen else "Off"
+        self._fullscreen_button.configure(text=f"Fullscreen: {state}")
+
+    def _handle_fullscreen_key(self, _event: tk.Event) -> None:
+        """Toggle fullscreen mode with F11."""
+        self._toggle_fullscreen()
+
+    def _handle_escape_key(self, _event: tk.Event) -> None:
+        """Leave fullscreen mode when Escape is pressed."""
+        if self._fullscreen:
+            self._toggle_fullscreen()
+
+    def _show_winner_dialog(self) -> None:
+        """Open a modal dialog announcing the winner."""
+        if (
+            self._firing is None
+            or self._firing.winner is None
+            or self._winner_dialog is not None
+        ):
+            return
+        winner = self._firing.winner
+        loser = self._firing.game.opponent_of(winner)
+        dialog = tk.Toplevel(self)
+        dialog.withdraw()
+        dialog.title("Match over")
+        dialog.configure(bg=WINDOW_BG)
+        dialog.transient(self)
+        dialog.overrideredirect(True)
+        dialog.resizable(False, False)
+
+        paper = PaperCanvas(dialog)
+        paper.pack(fill="both", expand=True)
+        paper.create_text(
+            DIALOG_WIDTH / 2.0,
+            62,
+            text=f"{winner} wins!",
+            anchor="center",
+            fill=HEADER_FG,
+            font=DIALOG_TITLE_FONT,
+            tags="content",
+        )
+        if self._firing.surrendered_by is not None:
+            message = (
+                f"{self._firing.surrendered_by} surrendered after "
+                f"{self._firing.shots_fired} shots."
+            )
+        else:
+            message = (
+                f"{winner} sank {loser}'s ship after "
+                f"{self._firing.shots_fired} shots."
+            )
+        paper.create_text(
+            DIALOG_WIDTH / 2.0,
+            118,
+            text=message,
+            anchor="center",
+            justify="center",
+            width=DIALOG_WIDTH - 60,
+            fill=TEXT_FG,
+            font=STATUS_FONT,
+            tags="content",
+        )
+        paper.create_text(
+            DIALOG_WIDTH / 2.0,
+            152,
+            text="The sea is yours — for now.",
+            anchor="center",
+            fill=MUTED_FG,
+            font=SMALL_FONT,
+            tags="content",
+        )
+        restart = self._make_button(
+            paper,
+            "Restart match",
+            self._restart,
+        )
+        restart.place(
+            relx=0.5,
+            rely=1.0,
+            y=-64,
+            anchor="center",
+        )
+        quit_button = self._make_button(
+            paper,
+            "Quit",
+            self._exit_app,
+            secondary=True,
+        )
+        quit_button.place(
+            relx=0.5,
+            rely=1.0,
+            y=-20,
+            anchor="center",
+        )
+        self._winner_restart_button = restart
+        self._winner_quit_button = quit_button
+        paper.tag_raise("content")
+        dialog.update_idletasks()
+        root_x = self.winfo_rootx()
+        root_y = self.winfo_rooty()
+        offset_x = root_x + (self.winfo_width() - DIALOG_WIDTH) // 2
+        offset_y = root_y + (self.winfo_height() - DIALOG_HEIGHT) // 2
+        dialog.geometry(
+            f"{DIALOG_WIDTH}x{DIALOG_HEIGHT}+{offset_x}+{offset_y}"
+        )
+        self._winner_dialog = dialog
+        dialog.deiconify()
+        dialog.lift()
+        try:
+            dialog.focus_force()
+            dialog.grab_set()
+        except tk.TclError:
+            pass
+        dialog.protocol("WM_DELETE_WINDOW", self._exit_app)
+        paper.tag_raise("content")
+
+    def _close_winner_dialog(self) -> None:
+        """Release and destroy the winner dialog when it is open."""
+        dialog = self._winner_dialog
+        if dialog is None:
+            return
+        self._winner_dialog = None
+        self._winner_restart_button = None
+        self._winner_quit_button = None
+        try:
+            dialog.grab_release()
+        except tk.TclError:
+            pass
+        try:
+            dialog.destroy()
+        except tk.TclError:
+            pass
+        try:
+            self.focus_set()
+        except tk.TclError:
+            pass
 
     def _layout_active_board(self) -> None:
         """Center the active board in its host and keep it square."""
@@ -1616,6 +2002,7 @@ class BattleshipApp(tk.Tk):
         self._place_hide_button()
         if self._orientation_button is not None:
             self._orientation_button.configure(state=tk.NORMAL)
+            self._update_orientation_button()
         for view in self._board_views.values():
             view.place_forget()
         self._hover_coordinate = None
@@ -1674,12 +2061,24 @@ class BattleshipApp(tk.Tk):
             self._hide_button_visible = True
             self._place_hide_button()
 
+    def _update_orientation_button(self) -> None:
+        """Show the current ship orientation on the Rotate button."""
+        if self._orientation_button is None:
+            return
+        suffix = (
+            "H"
+            if self._session.orientation is Orientation.HORIZONTAL
+            else "V"
+        )
+        self._orientation_button.configure(text=f"Rotate [R] ({suffix})")
+
     def _toggle_orientation(self) -> None:
         """Rotate the pending ship and refresh an active preview."""
         try:
             self._session.toggle_orientation()
         except BattleshipError:
             return
+        self._update_orientation_button()
         self._cancel_leave_job()
         if self._hover_coordinate is not None:
             self._show_hover_preview(self._hover_coordinate)
@@ -1688,8 +2087,36 @@ class BattleshipApp(tk.Tk):
             self._cells_var.set("")
 
     def _handle_rotate_key(self, _event: tk.Event) -> None:
-        """Rotate the ship when R is pressed."""
+        """Rotate the ship when R is pressed on the placement screen."""
+        if self._current_screen is not self._placement_screen:
+            return
         self._toggle_orientation()
+
+    def _handle_enter_key(self, _event: tk.Event) -> None:
+        """Advance handoff and transition screens when Enter is pressed."""
+        if self._winner_dialog is not None:
+            return
+        if (
+            self._current_screen is self._placement_screen
+            and self._session.phase is PlacementPhase.PLACED
+        ):
+            self._hide_board()
+        elif (
+            self._current_screen is self._privacy_screen
+            and self._session.phase is PlacementPhase.HANDOFF
+        ):
+            self._begin_next_player()
+        elif (
+            self._current_screen is self._complete_screen
+            and self._session.phase is PlacementPhase.COMPLETE
+        ):
+            self._start_firing()
+        elif (
+            self._current_screen is self._firing_screen
+            and self._firing is not None
+            and self._firing.phase is FiringPhase.HANDOFF
+        ):
+            self._begin_next_firing_turn()
 
     def _hide_board(self) -> None:
         """Hide the board and advance to the privacy or completion screen."""
@@ -1736,6 +2163,7 @@ class BattleshipApp(tk.Tk):
 
     def _restart(self) -> None:
         """Reset both sessions and clear all board views."""
+        self._close_winner_dialog()
         self._cancel_leave_job()
         self._session.reset()
         self._firing = None
@@ -1751,6 +2179,7 @@ class BattleshipApp(tk.Tk):
 
     def _exit_app(self) -> None:
         """Close the Tkinter application."""
+        self._close_winner_dialog()
         self._cancel_leave_job()
         self.destroy()
 
