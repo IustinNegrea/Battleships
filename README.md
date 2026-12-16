@@ -79,10 +79,10 @@ ascunsă în fereastră până la momentul potrivit. Tabla activă este păstrat
 modul windowed și fullscreen se schimbă doar suprafața ocupată de tablă,
 celulele rămânând pătrate.
 
-Paleta folosește un fundal maro deschis, antetul și tabla pe bej cu text
-negru, iar celulele goale într-un bej mai închis. La previzualizare și după
-plasare, celulele selectate pentru navă devin maro închis; o plasare invalidă
-este semnalată cu un maro-roșiatic distinct.
+Paleta folosește un fundal maro închis, de nuanță lemn, antetul și tabla pe
+bej cu text negru, iar celulele goale într-un bej mai închis. În timpul
+plasării, cele trei celule selectate pentru navă devin maro închis, iar după
+confirmare nava păstrează aceeași culoare.
 
 ### Cum se folosește
 
@@ -90,19 +90,24 @@ este semnalată cu un maro-roșiatic distinct.
    ```powershell
    py main.py
    ```
-2. **Player A** vede tabla goală. Treci cu mouse-ul peste o celulă pentru
-   previzualizare:
-   - maro închis = plasare validă pentru cele trei celule ale navei;
-   - maro-roșiatic = plasare invalidă (de exemplu, nava ar ieși din tablă).
-3. Apasă butonul **„Rotește nava (R)”** sau tasta `R` pentru a schimba
-   orientarea între orizontală și verticală.
+2. **Player A** vede în partea de sus textul `Player A: Place your ship` și
+   tabla goală. Sub titlu apare lista celor trei celule ocupate de navă, de
+   forma `A1 B1 C1`, care se actualizează în timp real când miști mouse-ul
+   peste tablă.
+   - Când nava ar depăși marginea dreaptă sau inferioară, previzualizarea
+     rămâne blocată pe ultima poziție validă de la capăt, iar mouse-ul poate
+     continua să se miște peste celulele rămase.
+   - Dacă ieși cu mouse-ul de pe tablă înainte de plasare, nava
+     neplasată dispare, la fel ca și lista celulelor.
+3. Apasă butonul **`Rotate [R]`** sau tasta `R` pentru a schimba orientarea
+   între orizontală și verticală.
 4. Apasă pe celula de start pentru a plasa nava. Butonul
-   **„Hide screen / Next player”** devine disponibil.
-5. Apasă **„Hide screen / Next player”**. Ambele table sunt ascunse, iar
-   ecranul de confidențialitate afișează cui trebuie predat calculatorul.
-6. **Player B** apasă **„Sunt Player B — arată tabla mea”** și își plasează
-   nava la fel ca Player A.
-7. După ce și Player B plasează nava, apasă **„Hide screen / Finalizează”**.
+   **`Hide screen / Next player`** devine disponibil.
+5. Apasă **`Hide screen / Next player`**. Ambele table sunt ascunse, iar
+   ecranul de tranziție afișează doar butonul **`Player B - READY`**.
+6. **Player B** apasă **`Player B - READY`** și își plasează nava la fel ca
+   Player A, sub titlul `Player B: Place your ship`.
+7. După ce și Player B plasează nava, apasă **`Hide screen / Finalizează`**.
    Ecranul final confirmă că ambele nave sunt plasate și tablele rămân
    ascunse. De aici se poate reîncepe plasarea sau închide aplicația.
 

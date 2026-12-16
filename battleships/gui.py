@@ -21,7 +21,7 @@ from .models import (
 )
 from .placement import PlacementPhase, PlacementPreview, PlacementSession
 
-WINDOW_BG = "#c8a27a"
+WINDOW_BG = "#7b5230"
 CARD_BG = "#f2e6cf"
 HEADER_BG = CARD_BG
 HEADER_FG = "#000000"
@@ -35,7 +35,6 @@ SHIP_TEXT = "#fff6e8"
 MISS_COLOR = "#b9a284"
 HIT_COLOR = "#a63d2f"
 PREVIEW_VALID = "#5a3820"
-PREVIEW_INVALID = "#9a4f3d"
 ACCENT_BG = "#5a3820"
 ACCENT_ACTIVE_BG = "#472b18"
 BUTTON_FG = "#fff6e8"
@@ -242,15 +241,14 @@ class BoardGrid(tk.Frame):
         )
 
     def show_preview(self, preview: PlacementPreview) -> None:
-        """Color the cells that would be occupied by a pending placement."""
+        """Color the cells occupied by a pending placement."""
         self.clear_preview()
-        background = PREVIEW_VALID if preview.is_valid else PREVIEW_INVALID
         for coordinate in preview.cells:
             button = self._buttons.get(coordinate)
             if button is not None:
                 button.configure(
-                    bg=background,
-                    activebackground=background,
+                    bg=PREVIEW_VALID,
+                    activebackground=PREVIEW_VALID,
                     text="",
                 )
         self._preview_cells = preview.cells
@@ -274,13 +272,12 @@ class BattleshipApp(tk.Tk):
         self.configure(bg=WINDOW_BG)
 
         self._session = PlacementSession()
-        self._status_var = tk.StringVar()
         self._player_var = tk.StringVar()
-        self._orientation_var = tk.StringVar()
+        self._cells_var = tk.StringVar()
+        self._hover_coordinate: Optional[Coordinate] = None
         self._board_views: Dict[str, BoardGrid] = {}
         self._hide_button: Optional[tk.Button] = None
         self._orientation_button: Optional[tk.Button] = None
-        self._privacy_label: Optional[tk.Label] = None
         self._privacy_button: Optional[tk.Button] = None
         self._complete_label: Optional[tk.Label] = None
 
@@ -350,39 +347,29 @@ class BattleshipApp(tk.Tk):
         ).pack(anchor="w")
         tk.Label(
             screen,
-            text=(
-                "Alege celula de start. Click plasează nava; "
-                "butonul Rotește schimbă orientarea."
-            ),
+            textvariable=self._cells_var,
             bg=CARD_BG,
-            fg=MUTED_FG,
-            font=BODY_FONT,
+            fg=TEXT_FG,
+            font=CELL_FONT,
+            anchor="w",
         ).pack(anchor="w", pady=(4, 12))
 
         controls = tk.Frame(screen, bg=CARD_BG)
         controls.pack(fill="x", pady=(0, 8))
-        tk.Label(
-            controls,
-            textvariable=self._orientation_var,
-            bg=CARD_BG,
-            fg=TEXT_FG,
-            font=BODY_FONT,
-        ).grid(row=0, column=0, sticky="w")
-
         self._orientation_button = self._make_button(
             controls,
-            "Rotește nava (R)",
+            "Rotate [R]",
             self._toggle_orientation,
             secondary=True,
         )
-        self._orientation_button.grid(row=0, column=1, padx=(12, 0))
+        self._orientation_button.grid(row=0, column=0)
 
         self._hide_button = self._make_button(
             controls,
             "Hide screen / Next player",
             self._hide_board,
         )
-        self._hide_button.grid(row=0, column=2, padx=(12, 0))
+        self._hide_button.grid(row=0, column=1, padx=(12, 0))
         self._hide_button.grid_remove()
 
         self._board_host = tk.Frame(screen, bg=CARD_BG)
@@ -400,28 +387,10 @@ class BattleshipApp(tk.Tk):
                 self._on_cell_leave,
             )
             self._board_views[player] = view
-
-        legend = tk.Frame(screen, bg=CARD_BG)
-        legend.pack(fill="x", pady=(2, 8))
-        self._add_legend(legend, "Apă", WATER_COLOR)
-        self._add_legend(legend, "Navă", SHIP_COLOR)
-        self._add_legend(legend, "Previzualizare validă", PREVIEW_VALID)
-        self._add_legend(legend, "Previzualizare invalidă", PREVIEW_INVALID)
-
-        tk.Label(
-            screen,
-            textvariable=self._status_var,
-            bg=CARD_BG,
-            fg=TEXT_FG,
-            font=BODY_FONT,
-            justify="left",
-            anchor="w",
-            wraplength=680,
-        ).pack(fill="x")
         return screen
 
     def _build_privacy_screen(self) -> tk.Frame:
-        """Build the screen that hides the previous player's board."""
+        """Build the handoff screen with only the ready button."""
         screen = tk.Frame(
             self._screen_container,
             bg=CARD_BG,
@@ -430,44 +399,17 @@ class BattleshipApp(tk.Tk):
             highlightthickness=1,
             highlightbackground=GRID_LINE,
         )
-        center = tk.Frame(screen, bg=CARD_BG)
-        center.place(relx=0.5, rely=0.5, anchor="center")
-
-        tk.Label(
-            center,
-            text="ECRAN ASCUNS",
-            bg=CARD_BG,
-            fg=HEADER_FG,
-            font=TITLE_FONT,
-        ).pack(pady=(0, 12))
-        self._privacy_label = tk.Label(
-            center,
-            text="",
-            bg=CARD_BG,
-            fg=TEXT_FG,
-            font=PLAYER_FONT,
-            justify="center",
-            wraplength=560,
-        )
-        self._privacy_label.pack(pady=(0, 8))
-        tk.Label(
-            center,
-            text=(
-                "Tabla precedentă nu este afișată. "
-                "Continuați doar când calculatorul este la jucătorul corect."
-            ),
-            bg=CARD_BG,
-            fg=MUTED_FG,
-            font=BODY_FONT,
-            justify="center",
-            wraplength=560,
-        ).pack(pady=(0, 20))
         self._privacy_button = self._make_button(
-            center,
+            screen,
             "",
             self._begin_next_player,
         )
-        self._privacy_button.pack()
+        self._privacy_button.configure(
+            font=PLAYER_FONT,
+            padx=24,
+            pady=12,
+        )
+        self._privacy_button.place(relx=0.5, rely=0.5, anchor="center")
         return screen
 
     def _build_complete_screen(self) -> tk.Frame:
@@ -539,25 +481,6 @@ class BattleshipApp(tk.Tk):
             cursor="hand2",
         )
 
-    def _add_legend(self, parent: tk.Misc, text: str, color: str) -> None:
-        """Add one colored legend entry to the placement screen."""
-        item = tk.Frame(parent, bg=CARD_BG)
-        item.pack(side="left", padx=(0, 14))
-        tk.Label(
-            item,
-            bg=color,
-            width=2,
-            height=1,
-            relief="flat",
-        ).pack(side="left")
-        tk.Label(
-            item,
-            text=text,
-            bg=CARD_BG,
-            fg=MUTED_FG,
-            font=SMALL_FONT,
-        ).pack(side="left", padx=(4, 0))
-
     def _show_screen(self, screen: tk.Frame) -> None:
         """Raise the requested screen above the other stacked screens."""
         screen.tkraise()
@@ -590,17 +513,55 @@ class BattleshipApp(tk.Tk):
         """Return the board view for the active player."""
         return self._board_views[self._session.active_player]
 
-    def _orientation_text(self) -> str:
-        """Return a human-readable orientation label."""
+    def _clamp_start(self, coordinate: Coordinate) -> Coordinate:
+        """Clamp a cell so the whole ship stays inside the board.
+
+        Moving the pointer past the right or bottom edge keeps the pending
+        ship anchored at the last valid start cell instead of showing an
+        invalid red preview.
+        """
+        max_start = (
+            self._session.board_size - self._session.ship_length
+        )
         if self._session.orientation is Orientation.HORIZONTAL:
-            return "Orientare: orizontală"
-        return "Orientare: verticală"
+            return Coordinate(
+                coordinate.row,
+                min(coordinate.column, max_start),
+            )
+        return Coordinate(
+            min(coordinate.row, max_start),
+            coordinate.column,
+        )
 
     def _format_cells(self, cells: Tuple[Coordinate, ...]) -> str:
-        """Format ship cells as algebraic coordinates."""
-        return ", ".join(
+        """Format ship cells as space-separated algebraic coordinates."""
+        return " ".join(
             cell.to_algebraic(self._session.board_size) for cell in cells
         )
+
+    def _clear_hover_preview(self) -> None:
+        """Remove the unplaced ship preview and its cell list."""
+        self._hover_coordinate = None
+        self._active_view().clear_preview()
+        self._cells_var.set("")
+
+    def _show_hover_preview(self, coordinate: Coordinate) -> None:
+        """Show the clamped ship preview for a hovered cell."""
+        if self._session.phase is not PlacementPhase.PLACING:
+            return
+        self._hover_coordinate = coordinate
+        clamped = self._clamp_start(coordinate)
+        try:
+            preview = self._session.preview(clamped)
+        except BattleshipError:
+            self._clear_hover_preview()
+            return
+        if not preview.is_valid:
+            self._active_view().clear_preview()
+            self._cells_var.set("")
+            return
+        self._active_view().show_preview(preview)
+        self._cells_var.set(self._format_cells(preview.cells))
 
     def _show_placement_screen(self) -> None:
         """Show the active player's board and reset the placement controls."""
@@ -610,14 +571,11 @@ class BattleshipApp(tk.Tk):
             self._orientation_button.configure(state=tk.NORMAL)
         for view in self._board_views.values():
             view.place_forget()
+        self._hover_coordinate = None
 
         player = self._session.active_player
-        self._player_var.set(f"{player} — plasează-ți nava")
-        self._orientation_var.set(self._orientation_text())
-        self._status_var.set(
-            "Alege o celulă pentru capătul navei. "
-            "Click confirmă plasarea."
-        )
+        self._player_var.set(f"{player}: Place your ship")
+        self._cells_var.set("")
         active_view = self._board_views[player]
         active_view.render(self._session.board, show_ship=True)
         active_view.set_enabled(True)
@@ -625,48 +583,32 @@ class BattleshipApp(tk.Tk):
         self._show_screen(self._placement_screen)
 
     def _on_cell_enter(self, coordinate: Coordinate) -> None:
-        """Preview the ship placement under the pointer."""
-        if self._session.phase is not PlacementPhase.PLACING:
-            return
-        try:
-            preview = self._session.preview(coordinate)
-        except BattleshipError as error:
-            self._status_var.set(str(error))
-            return
-        self._active_view().show_preview(preview)
-        if preview.is_valid:
-            cells = self._format_cells(preview.cells)
-            self._status_var.set(
-                f"Plasare validă: {cells}. Click pentru confirmare."
-            )
-        else:
-            self._status_var.set(preview.reason)
+        """Show the placement preview under the pointer."""
+        self._show_hover_preview(coordinate)
 
     def _on_cell_leave(self) -> None:
-        """Remove the hover preview when the pointer leaves the grid."""
+        """Remove the unplaced ship when the pointer leaves the board."""
         if self._session.phase is not PlacementPhase.PLACING:
             return
-        self._active_view().clear_preview()
-        self._status_var.set(
-            "Alege o celulă pentru capătul navei. "
-            "Click confirmă plasarea."
-        )
+        self._clear_hover_preview()
 
     def _on_cell_click(self, coordinate: Coordinate) -> None:
-        """Place the active player's ship at the clicked cell."""
+        """Place the active player's ship at the clamped clicked cell."""
         if self._session.phase is not PlacementPhase.PLACING:
             return
+        clamped = self._clamp_start(coordinate)
         try:
-            ship = self._session.place(coordinate)
-        except BattleshipError as error:
-            self._status_var.set(str(error))
+            ship = self._session.place(clamped)
+        except BattleshipError:
             self.bell()
             return
 
+        self._hover_coordinate = None
         active_view = self._active_view()
         active_view.clear_preview()
         active_view.render(self._session.board, show_ship=True)
         active_view.set_enabled(False)
+        self._cells_var.set(self._format_cells(ship.cells))
         if self._orientation_button is not None:
             self._orientation_button.configure(state=tk.DISABLED)
         if self._hide_button is not None:
@@ -676,22 +618,18 @@ class BattleshipApp(tk.Tk):
                 text = "Hide screen / Finalizează"
             self._hide_button.configure(text=text)
             self._hide_button.grid()
-        self._status_var.set(
-            f"Navă plasată: {self._format_cells(ship.cells)}. "
-            "Ascunde tabla înainte de a continua."
-        )
 
     def _toggle_orientation(self) -> None:
-        """Rotate the pending ship and refresh the preview controls."""
+        """Rotate the pending ship and refresh an active preview."""
         try:
             self._session.toggle_orientation()
         except BattleshipError:
             return
-        self._orientation_var.set(self._orientation_text())
-        self._active_view().clear_preview()
-        self._status_var.set(
-            "Orientare schimbată. Alege o celulă pentru noul capăt."
-        )
+        if self._hover_coordinate is not None:
+            self._show_hover_preview(self._hover_coordinate)
+        else:
+            self._active_view().clear_preview()
+            self._cells_var.set("")
 
     def _handle_rotate_key(self, _event: tk.Event) -> None:
         """Rotate the ship when R is pressed."""
@@ -701,8 +639,8 @@ class BattleshipApp(tk.Tk):
         """Hide the board and advance to the privacy or completion screen."""
         try:
             self._session.hide_screen()
-        except BattleshipError as error:
-            self._status_var.set(str(error))
+        except BattleshipError:
+            self.bell()
             return
         if self._session.phase is PlacementPhase.HANDOFF:
             self._show_privacy_screen()
@@ -710,20 +648,10 @@ class BattleshipApp(tk.Tk):
             self._show_complete_screen()
 
     def _show_privacy_screen(self) -> None:
-        """Display the handoff prompt without any board visible."""
-        if self._privacy_label is not None:
-            self._privacy_label.configure(
-                text=(
-                    f"Tabla lui {self._session.active_player} este ascunsă.\n"
-                    f"Predă calculatorul lui {self._session.next_player}."
-                )
-            )
+        """Display only the ready button for the next player."""
         if self._privacy_button is not None:
             self._privacy_button.configure(
-                text=(
-                    f"Sunt {self._session.next_player} — "
-                    "arată tabla mea"
-                )
+                text=f"{self._session.next_player} - READY"
             )
         self._show_screen(self._privacy_screen)
 
@@ -731,8 +659,8 @@ class BattleshipApp(tk.Tk):
         """Reveal the second player's board after the handoff."""
         try:
             self._session.begin_next_player()
-        except BattleshipError as error:
-            self._status_var.set(str(error))
+        except BattleshipError:
+            self.bell()
             return
         self._show_placement_screen()
 
