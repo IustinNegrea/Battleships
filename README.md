@@ -80,13 +80,17 @@ modul windowed și fullscreen se schimbă doar suprafața ocupată de tablă,
 celulele rămânând pătrate.
 
 Paleta folosește fundalul maro foarte închis `#301909`, foaia antetului și a
-tablei în nuanța `#b3935d` și o textură subtilă de noise `#754d1c` pe antet
-și pe suprafața din jurul tablei. Celulele goale sunt `#754d1c`, iar
-coordonatele tablei sunt mai mari, cu bold și în culoarea `#301909`.
-Celulele selectate pentru navă și nava plasată devin `#301909`, fără litere
-`S` afișate pe navă. Previzualizarea se actualizează doar pentru celulele
-care se schimbă, ca să nu pâlpâie la mișcarea mouse-ului. Ecranul final
-afișează mesajul `Strategising Complete!`.
+ecranelor în nuanța `#b3935d` și o textură subtilă de noise `#754d1c`.
+Noise-ul este continuu: apare și pe fundalul ferestrei (ca puncte `#754d1c`
+pe `#301909`), pe antet și pe ecrane, inclusiv în spatele textelor și al
+coordonatelor tablei, care sunt desenate direct pe canvas. Colțurile
+antetului, ecranelor și butoanelor sunt discret rotunjite. Celulele goale
+sunt `#754d1c`, iar coordonatele tablei sunt mai mari, cu bold și în culoarea
+`#301909`. Celulele selectate pentru navă și nava plasată devin `#301909`,
+fără litere `S` afișate pe navă. Previzualizarea se actualizează doar pentru
+celulele care se schimbă, ca să nu pâlpâie la mișcarea mouse-ului. Ecranul
+final afișează doar titlul `Strategising Complete!` și butoanele de reluare
+sau închidere.
 
 ### Cum se folosește
 
@@ -111,12 +115,11 @@ afișează mesajul `Strategising Complete!`.
    ecranul de tranziție afișează doar butonul **`Player B - READY`**.
 6. **Player B** apasă **`Player B - READY`** și își plasează nava la fel ca
    Player A, sub titlul `Player B: Place your ship`.
-7. După ce și Player B plasează nava, apasă **`Hide screen / Finalizează`**.
-   Ecranul final confirmă că ambele nave sunt plasate și tablele rămân
-   ascunse. De aici se poate reîncepe plasarea sau închide aplicația.
+7. După ce și Player B plasează nava, apasă **`Next Step`**. Ecranul final
+   afișează doar titlul `Strategising Complete!` și butoanele pentru reluarea
+   plasării sau închiderea aplicației.
 
-Orice plasare invalidă este respinsă cu un mesaj în bara de status, iar
-starea tablei rămâne neschimbată.
+Orice plasare invalidă este respinsă, iar starea tablei rămâne neschimbată.
 
 ## Structura proiectului
 

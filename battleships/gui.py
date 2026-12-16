@@ -8,8 +8,10 @@ still hidden.
 
 from __future__ import annotations
 
+import math
 import random
 import tkinter as tk
+import tkinter.font as tkfont
 from typing import Callable, Dict, Optional, Tuple
 
 from .board import Board
@@ -47,6 +49,15 @@ SECONDARY_FG = "#f2e6cf"
 
 LABEL_GUTTER = 34
 HOVER_LEAVE_DELAY_MS = 30
+CARD_RADIUS = 10
+BUTTON_RADIUS = 6
+OUTER_MARGIN = 20
+HEADER_TOP = 18
+HEADER_HEIGHT = 88
+SCREEN_GAP = 14
+BOTTOM_MARGIN = 18
+BACKGROUND_NOISE = WATER_COLOR
+DISABLED_FG = "#b8a587"
 
 TITLE_FONT = ("Segoe UI", 22, "bold")
 SUBTITLE_FONT = ("Segoe UI", 11)
@@ -59,7 +70,7 @@ BUTTON_FONT = ("Segoe UI", 10, "bold")
 
 
 class NoiseCanvas(tk.Canvas):
-    """Canvas that tiles a subtle paper-noise texture behind its content."""
+    """Canvas that tiles a subtle noise texture on its background."""
 
     def __init__(
         self,
@@ -70,15 +81,24 @@ class NoiseCanvas(tk.Canvas):
         tile_size: int = 64,
         density: int = 90,
         seed: int = 42,
+        radius: int = 0,
+        border: Optional[str] = None,
+        outer_background: str = WINDOW_BG,
     ) -> None:
-        """Create the noise tile and tile it whenever the canvas resizes."""
+        """Create the noise tile and redraw it whenever the canvas resizes."""
         super().__init__(
             master,
-            bg=background,
+            bg=outer_background if radius else background,
             bd=0,
             highlightthickness=0,
         )
+        self._background = background
+        self._noise = noise
         self._tile_size = tile_size
+        self._radius = radius
+        self._border = border
+        self._outer_background = outer_background
+        self._offset = (0, 0)
         self._tile = self._make_tile(
             background,
             noise,
@@ -110,13 +130,103 @@ class NoiseCanvas(tk.Canvas):
             tile.put(noise, to=(x, y, x + 1, y + 1))
         return tile
 
+    def set_noise_offset(self, offset_x: int, offset_y: int) -> None:
+        """Shift the tiled noise so adjacent canvases stay aligned."""
+        size = self._tile_size
+        self._offset = (offset_x % size, offset_y % size)
+        width = max(self.winfo_width(), 1)
+        height = max(self.winfo_height(), 1)
+        self._redraw_values(width, height)
+
+    @staticmethod
+    def _arc_points(
+        center_x: float,
+        center_y: float,
+        radius: float,
+        start: float,
+        end: float,
+        steps: int = 6,
+    ) -> list:
+        """Return points along a circular arc in radians."""
+        return [
+            (
+                center_x
+                + radius * math.cos(start + (end - start) * i / steps),
+                center_y
+                + radius * math.sin(start + (end - start) * i / steps),
+            )
+            for i in range(steps + 1)
+        ]
+
+    @classmethod
+    def _corner_polygons(
+        cls,
+        width: int,
+        height: int,
+        radius: int,
+    ) -> Tuple[list, list, list, list]:
+        """Build the four corner masks outside a rounded rectangle."""
+        r = radius
+        half_pi = math.pi / 2.0
+        top_left = [(0, 0)] + cls._arc_points(
+            r, r, r, -half_pi, -math.pi
+        )
+        top_right = [(width, 0)] + cls._arc_points(
+            width - r, r, r, -half_pi, 0.0
+        )
+        bottom_right = [(width, height)] + cls._arc_points(
+            width - r, height - r, r, 0.0, half_pi
+        )
+        bottom_left = [(0, height)] + cls._arc_points(
+            r, height - r, r, half_pi, math.pi
+        )
+        return top_left, top_right, bottom_right, bottom_left
+
+    @classmethod
+    def _rounded_outline(
+        cls,
+        width: int,
+        height: int,
+        radius: int,
+    ) -> list:
+        """Build the closed point list for a rounded rectangle outline."""
+        w = width - 1
+        h = height - 1
+        r = radius
+        half_pi = math.pi / 2.0
+        points = [(r, 0), (w - r, 0)]
+        points += cls._arc_points(w - r, r, r, -half_pi, 0.0)
+        points += [(w, r), (w, h - r)]
+        points += cls._arc_points(w - r, h - r, r, 0.0, half_pi)
+        points += [(w - r, h), (r, h)]
+        points += cls._arc_points(r, h - r, r, half_pi, math.pi)
+        points += [(0, h - r), (0, r)]
+        points += cls._arc_points(r, r, r, math.pi, 3.0 * half_pi)
+        points.append((r, 0))
+        return points
+
     def _redraw(self, event: tk.Event) -> None:
-        """Repeat the noise tile over the visible canvas area."""
+        """Repaint the noise background for the new canvas size."""
+        self._redraw_values(max(event.width, 1), max(event.height, 1))
+
+    def _redraw_values(self, width: int, height: int) -> None:
+        """Tile noise, clip rounded corners and keep content above them."""
         self.delete("noise")
-        width = max(event.width, 1)
-        height = max(event.height, 1)
-        for y in range(0, height, self._tile_size):
-            for x in range(0, width, self._tile_size):
+        self.delete("frame")
+        self.create_rectangle(
+            0,
+            0,
+            width,
+            height,
+            fill=self._background,
+            outline="",
+            tags="noise",
+        )
+        offset_x, offset_y = self._offset
+        start_x = -(offset_x % self._tile_size)
+        start_y = -(offset_y % self._tile_size)
+        for y in range(start_y, height, self._tile_size):
+            for x in range(start_x, width, self._tile_size):
                 self.create_image(
                     x,
                     y,
@@ -124,9 +234,287 @@ class NoiseCanvas(tk.Canvas):
                     anchor="nw",
                     tags="noise",
                 )
+        if self._radius > 0:
+            for polygon in self._corner_polygons(
+                width, height, self._radius
+            ):
+                self.create_polygon(
+                    polygon,
+                    fill=self._outer_background,
+                    outline="",
+                    tags="frame",
+                )
+            if self._border:
+                self.create_line(
+                    self._rounded_outline(width, height, self._radius),
+                    fill=self._border,
+                    width=1,
+                    tags="frame",
+                )
+        self.tag_raise("content")
 
 
-class BoardGrid(tk.Frame):
+class PaperCanvas(NoiseCanvas):
+    """Rounded beige paper card with noise visible behind its content."""
+
+    def __init__(self, master: tk.Misc) -> None:
+        """Create a paper card using the shared palette."""
+        super().__init__(
+            master,
+            CARD_BG,
+            NOISE_COLOR,
+            radius=CARD_RADIUS,
+            border=GRID_LINE,
+            outer_background=WINDOW_BG,
+        )
+
+
+class RoundedButton(tk.Canvas):
+    """Canvas-drawn button with subtly rounded corners."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        text: str = "",
+        command: Optional[Callable[[], None]] = None,
+        *,
+        bg: str = ACCENT_BG,
+        fg: str = BUTTON_FG,
+        activebackground: str = ACCENT_ACTIVE_BG,
+        activeforeground: Optional[str] = None,
+        font: Tuple = BUTTON_FONT,
+        padx: int = 12,
+        pady: int = 6,
+        radius: int = BUTTON_RADIUS,
+        surface: Optional[PaperCanvas] = None,
+    ) -> None:
+        """Store button state and bind pointer interactions."""
+        super().__init__(
+            master,
+            highlightthickness=0,
+            bd=0,
+            bg=CARD_BG,
+            cursor="hand2",
+        )
+        self._text = text
+        self._command = command
+        self._base_bg = bg
+        self._base_fg = fg
+        self._active_bg = activebackground
+        self._active_fg = activeforeground or fg
+        self._font = font
+        self._padx = padx
+        self._pady = pady
+        self._radius = radius
+        self._state = tk.NORMAL
+        self._hover = False
+        self._pressed = False
+        self._surface = surface
+        self._surface_bg = (
+            surface._background if surface is not None else CARD_BG
+        )
+        self._surface_tile = (
+            surface._tile if surface is not None else None
+        )
+        self._update_size()
+        self.bind("<Configure>", self._on_configure)
+        self.bind("<Enter>", self._on_enter)
+        self.bind("<Leave>", self._on_leave)
+        self.bind("<ButtonPress-1>", self._on_press)
+        self.bind("<ButtonRelease-1>", self._on_release)
+
+    def _update_size(self) -> None:
+        """Resize the canvas to fit the current text and padding."""
+        font = tkfont.Font(root=self, font=self._font)
+        width = font.measure(self._text) + 2 * self._padx
+        height = font.metrics("linespace") + 2 * self._pady
+        self._fixed_width = max(width, 1)
+        self._fixed_height = max(height, 1)
+        super().configure(
+            width=self._fixed_width,
+            height=self._fixed_height,
+        )
+
+    @classmethod
+    def _rounded_points(
+        cls,
+        width: int,
+        height: int,
+        radius: int,
+    ) -> list:
+        """Return points outlining a rounded rectangle."""
+        w = max(width - 1, 1)
+        h = max(height - 1, 1)
+        r = min(radius, w / 2.0, h / 2.0)
+        half_pi = math.pi / 2.0
+        points = []
+        points += cls._arc_points(
+            w - r, r, r, -half_pi, 0.0
+        )
+        points += cls._arc_points(w - r, h - r, r, 0.0, half_pi)
+        points += cls._arc_points(r, h - r, r, half_pi, math.pi)
+        points += cls._arc_points(r, r, r, math.pi, 3.0 * half_pi)
+        return points
+
+    @staticmethod
+    def _arc_points(
+        center_x: float,
+        center_y: float,
+        radius: float,
+        start: float,
+        end: float,
+        steps: int = 5,
+    ) -> list:
+        """Return points along a circular arc."""
+        return [
+            (
+                center_x
+                + radius * math.cos(start + (end - start) * i / steps),
+                center_y
+                + radius * math.sin(start + (end - start) * i / steps),
+            )
+            for i in range(steps + 1)
+        ]
+
+    def _on_configure(self, _event: tk.Event) -> None:
+        """Repaint when the geometry manager assigns a new size."""
+        self._redraw()
+
+    def _redraw(self) -> None:
+        """Draw the button surface, rounded body and label."""
+        self.delete("all")
+        width = max(self.winfo_width(), self._fixed_width)
+        height = max(self.winfo_height(), self._fixed_height)
+        self.create_rectangle(
+            0,
+            0,
+            width,
+            height,
+            fill=self._surface_bg,
+            outline="",
+        )
+        if self._surface_tile is not None:
+            for y in range(0, height, 64):
+                for x in range(0, width, 64):
+                    self.create_image(
+                        x,
+                        y,
+                        image=self._surface_tile,
+                        anchor="nw",
+                    )
+        if self._state == tk.DISABLED:
+            fill = self._base_bg
+            foreground = DISABLED_FG
+        elif self._pressed or self._hover:
+            fill = self._active_bg
+            foreground = self._active_fg
+        else:
+            fill = self._base_bg
+            foreground = self._base_fg
+        self.create_polygon(
+            self._rounded_points(width, height, self._radius),
+            fill=fill,
+            outline="",
+        )
+        self.create_text(
+            width / 2.0,
+            height / 2.0,
+            text=self._text,
+            fill=foreground,
+            font=self._font,
+            anchor="center",
+        )
+
+    def _on_enter(self, _event: tk.Event) -> None:
+        """Highlight the button while the pointer is over it."""
+        if self._state != tk.DISABLED:
+            self._hover = True
+            self._redraw()
+
+    def _on_leave(self, _event: tk.Event) -> None:
+        """Remove hover and pressed states when the pointer leaves."""
+        self._hover = False
+        self._pressed = False
+        self._redraw()
+
+    def _on_press(self, _event: tk.Event) -> None:
+        """Track a mouse press on an enabled button."""
+        if self._state != tk.DISABLED:
+            self._pressed = True
+            self._redraw()
+
+    def _on_release(self, event: tk.Event) -> None:
+        """Invoke the command when released inside an enabled button."""
+        if self._state == tk.DISABLED or not self._pressed:
+            return
+        self._pressed = False
+        inside = (
+            0 <= event.x < self.winfo_width()
+            and 0 <= event.y < self.winfo_height()
+        )
+        self._redraw()
+        if inside and self._command is not None:
+            self._command()
+
+    def configure(self, cnf: Optional[dict] = None, **kwargs) -> None:
+        """Support the subset of button options used by the app."""
+        if cnf:
+            kwargs.update(cnf)
+        changed = False
+        if "text" in kwargs:
+            self._text = str(kwargs["text"])
+            changed = True
+        if "state" in kwargs:
+            self._state = str(kwargs["state"])
+            self.cursor = "hand2" if self._state == tk.NORMAL else "arrow"
+            changed = True
+        if "font" in kwargs:
+            self._font = kwargs["font"]
+            changed = True
+        if "padx" in kwargs:
+            self._padx = int(kwargs["padx"])
+            changed = True
+        if "pady" in kwargs:
+            self._pady = int(kwargs["pady"])
+            changed = True
+        if "bg" in kwargs:
+            self._base_bg = kwargs["bg"]
+            changed = True
+        if "fg" in kwargs:
+            self._base_fg = kwargs["fg"]
+            changed = True
+        if "activebackground" in kwargs:
+            self._active_bg = kwargs["activebackground"]
+            changed = True
+        if "activeforeground" in kwargs:
+            self._active_fg = kwargs["activeforeground"]
+            changed = True
+        if changed:
+            self._update_size()
+            self._redraw()
+
+    config = configure
+
+    def cget(self, key: str):
+        """Return button options used by the application and checks."""
+        if key == "text":
+            return self._text
+        if key == "state":
+            return self._state
+        if key == "font":
+            return self._font
+        if key == "bg":
+            return self._base_bg
+        if key == "fg":
+            return self._base_fg
+        return super().cget(key)
+
+    def __getitem__(self, key: str):
+        """Allow dictionary-style option lookup."""
+        return self.cget(key)
+
+
+class BoardGrid(NoiseCanvas):
     """Clickable grid used to display one player's board.
 
     Args:
@@ -145,75 +533,22 @@ class BoardGrid(tk.Frame):
         on_enter: Callable[[Coordinate], None],
         on_leave: Callable[[], None],
     ) -> None:
-        """Create the labels and buttons for the grid."""
-        super().__init__(master, bg=CARD_BG, bd=0, highlightthickness=0)
+        """Create the noise background, buttons and coordinate labels."""
+        super().__init__(master, CARD_BG, NOISE_COLOR)
         self._size = size
         self._on_click = on_click
         self._on_enter = on_enter
         self._on_leave = on_leave
         self._buttons: Dict[Coordinate, tk.Button] = {}
+        self._window_ids: Dict[Coordinate, int] = {}
         self._board: Optional[Board] = None
         self._preview_cells: Tuple[Coordinate, ...] = ()
         self._enabled = False
-        self._build()
+        self._build_buttons()
 
-    def _build(self) -> None:
-        """Build a square grid with fixed-size label gutters."""
-        corner = tk.Frame(
-            self,
-            bg=CARD_BG,
-            width=LABEL_GUTTER,
-            height=LABEL_GUTTER,
-        )
-        corner.grid_propagate(False)
-        corner.grid(row=0, column=0, sticky="nsew")
-        self.grid_rowconfigure(0, weight=0, uniform="board_label")
-        self.grid_columnconfigure(0, weight=0, uniform="board_label")
-
-        for column in range(self._size):
-            header = tk.Frame(
-                self,
-                bg=CARD_BG,
-                width=1,
-                height=LABEL_GUTTER,
-            )
-            header.grid_propagate(False)
-            header.grid(row=0, column=column + 1, sticky="nsew")
-            tk.Label(
-                header,
-                text=column_index_to_label(column),
-                bg=CARD_BG,
-                fg=COORD_FG,
-                font=COORD_FONT,
-            ).place(relx=0.5, rely=0.5, anchor="center")
-            self.grid_columnconfigure(
-                column + 1,
-                weight=1,
-                uniform="board_cell",
-            )
-
+    def _build_buttons(self) -> None:
+        """Create the cell buttons as canvas window items."""
         for row in range(self._size):
-            row_header = tk.Frame(
-                self,
-                bg=CARD_BG,
-                width=LABEL_GUTTER,
-                height=1,
-            )
-            row_header.grid_propagate(False)
-            row_header.grid(row=row + 1, column=0, sticky="nsew")
-            tk.Label(
-                row_header,
-                text=str(row + 1),
-                bg=CARD_BG,
-                fg=COORD_FG,
-                font=COORD_FONT,
-            ).place(relx=0.5, rely=0.5, anchor="center")
-            self.grid_rowconfigure(
-                row + 1,
-                weight=1,
-                uniform="board_cell",
-            )
-
             for column in range(self._size):
                 coordinate = Coordinate(row, column)
                 button = tk.Button(
@@ -236,19 +571,92 @@ class BoardGrid(tk.Frame):
                     cursor="hand2",
                     command=lambda cell=coordinate: self._click(cell),
                 )
-                button.grid(
-                    row=row + 1,
-                    column=column + 1,
-                    padx=1,
-                    pady=1,
-                    sticky="nsew",
-                )
                 button.bind(
                     "<Enter>",
                     lambda _event, cell=coordinate: self._enter(cell),
                 )
                 button.bind("<Leave>", lambda _event: self._leave())
+                window_id = self.create_window(
+                    0,
+                    0,
+                    window=button,
+                    anchor="nw",
+                    width=1,
+                    height=1,
+                )
                 self._buttons[coordinate] = button
+                self._window_ids[coordinate] = window_id
+
+    def _redraw(self, event: tk.Event) -> None:
+        """Draw paper noise, then place labels and cell buttons."""
+        super()._redraw(event)
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        self._layout_board(width, height)
+
+    def set_noise_offset(self, offset_x: int, offset_y: int) -> None:
+        """Keep the grid noise aligned with the surrounding paper host."""
+        super().set_noise_offset(offset_x, offset_y)
+        width = max(self.winfo_width(), 1)
+        height = max(self.winfo_height(), 1)
+        self._layout_board(width, height)
+
+    def _layout_board(self, width: int, height: int) -> None:
+        """Position labels and square buttons inside the square grid."""
+        self.delete("labels")
+        side = min(width, height)
+        gutter = (
+            min(LABEL_GUTTER, max(side // 4, 1))
+            if side < 120
+            else LABEL_GUTTER
+        )
+        cell = (side - gutter) / self._size
+        origin_x = (width - side) / 2.0
+        origin_y = (height - side) / 2.0
+        for column in range(self._size):
+            center_x = (
+                origin_x + gutter + (column + 0.5) * cell
+            )
+            self.create_text(
+                center_x,
+                origin_y + gutter / 2.0,
+                text=column_index_to_label(column),
+                fill=COORD_FG,
+                font=COORD_FONT,
+                tags="labels",
+            )
+        for row in range(self._size):
+            center_y = origin_y + gutter + (row + 0.5) * cell
+            self.create_text(
+                origin_x + gutter / 2.0,
+                center_y,
+                text=str(row + 1),
+                fill=COORD_FG,
+                font=COORD_FONT,
+                tags="labels",
+            )
+            for column in range(self._size):
+                coordinate = Coordinate(row, column)
+                window_id = self._window_ids[coordinate]
+                left = round(
+                    origin_x + gutter + column * cell
+                ) + 1
+                right = round(
+                    origin_x + gutter + (column + 1) * cell
+                ) - 1
+                top = round(
+                    origin_y + gutter + row * cell
+                ) + 1
+                bottom = round(
+                    origin_y + gutter + (row + 1) * cell
+                ) - 1
+                self.coords(window_id, left, top)
+                self.itemconfigure(
+                    window_id,
+                    width=max(right - left, 1),
+                    height=max(bottom - top, 1),
+                )
+        self.tag_raise("labels")
 
     def _click(self, coordinate: Coordinate) -> None:
         """Forward a click only while the grid is enabled."""
@@ -360,10 +768,14 @@ class BattleshipApp(tk.Tk):
         self._hover_coordinate: Optional[Coordinate] = None
         self._leave_job: Optional[str] = None
         self._board_views: Dict[str, BoardGrid] = {}
-        self._hide_button: Optional[tk.Button] = None
-        self._orientation_button: Optional[tk.Button] = None
-        self._privacy_button: Optional[tk.Button] = None
-        self._complete_label: Optional[tk.Label] = None
+        self._hide_button: Optional[RoundedButton] = None
+        self._orientation_button: Optional[RoundedButton] = None
+        self._privacy_button: Optional[RoundedButton] = None
+        self._complete_title_item: Optional[int] = None
+        self._hide_button_visible = False
+        self._controls_y = 88
+        self._hide_button_x = 150
+        self._board_top = 132
 
         self._build_ui()
         self.bind("<r>", self._handle_rotate_key)
@@ -371,104 +783,123 @@ class BattleshipApp(tk.Tk):
         self._show_placement_screen()
 
     def _build_ui(self) -> None:
-        """Build the header and the three switchable screens."""
-        container = tk.Frame(self, bg=WINDOW_BG)
-        container.pack(fill="both", expand=True, padx=20, pady=18)
+        """Build the noisy background, header and switchable screens."""
+        self._background = NoiseCanvas(
+            self,
+            WINDOW_BG,
+            BACKGROUND_NOISE,
+        )
+        self._background.pack(fill="both", expand=True)
+        self._screen_container = self._background
 
-        header = tk.Frame(container, bg=HEADER_BG, padx=18, pady=14)
-        header.pack(fill="x")
-        self._header_noise = NoiseCanvas(
-            header,
-            HEADER_BG,
-            NOISE_COLOR,
+        self._header = PaperCanvas(self._background)
+        self._header.place(
+            x=OUTER_MARGIN,
+            y=HEADER_TOP,
+            relwidth=1.0,
+            width=-(2 * OUTER_MARGIN),
+            height=HEADER_HEIGHT,
         )
-        self._header_noise.place(
-            x=0,
-            y=0,
-            relwidth=1,
-            relheight=1,
-        )
-        tk.Label(
-            header,
+        self._header.create_text(
+            18,
+            12,
             text="BATTLESHIPS",
-            bg=HEADER_BG,
-            fg=HEADER_FG,
+            anchor="nw",
+            fill=HEADER_FG,
             font=TITLE_FONT,
-        ).pack(anchor="w")
-        tk.Label(
-            header,
-            text="Phase 2 — plasarea navelor",
-            bg=HEADER_BG,
-            fg=HEADER_FG,
-            font=SUBTITLE_FONT,
-        ).pack(anchor="w")
-
-        self._screen_container = tk.Frame(container, bg=WINDOW_BG)
-        self._screen_container.pack(
-            fill="both",
-            expand=True,
-            pady=(14, 0),
+            tags="content",
         )
-        self._screen_container.grid_rowconfigure(0, weight=1)
-        self._screen_container.grid_columnconfigure(0, weight=1)
+        self._header.create_text(
+            18,
+            52,
+            text="Phase 2 — plasarea navelor",
+            anchor="nw",
+            fill=HEADER_FG,
+            font=SUBTITLE_FONT,
+            tags="content",
+        )
 
         self._placement_screen = self._build_placement_screen()
         self._privacy_screen = self._build_privacy_screen()
         self._complete_screen = self._build_complete_screen()
+        screen_top = HEADER_TOP + HEADER_HEIGHT + SCREEN_GAP
         for screen in (
             self._placement_screen,
             self._privacy_screen,
             self._complete_screen,
         ):
-            screen.grid(row=0, column=0, sticky="nsew")
+            screen.place(
+                x=OUTER_MARGIN,
+                y=screen_top,
+                relwidth=1.0,
+                width=-(2 * OUTER_MARGIN),
+                relheight=1.0,
+                height=-(screen_top + BOTTOM_MARGIN),
+            )
 
-    def _build_placement_screen(self) -> tk.Frame:
+    def _build_placement_screen(self) -> PaperCanvas:
         """Build the screen used for the active player's placement."""
-        screen = tk.Frame(
-            self._screen_container,
-            bg=CARD_BG,
-            padx=18,
-            pady=16,
-            highlightthickness=1,
-            highlightbackground=GRID_LINE,
+        screen = PaperCanvas(self._background)
+        player_item = screen.create_text(
+            18,
+            16,
+            text="",
+            anchor="nw",
+            fill=TEXT_FG,
+            font=PLAYER_FONT,
+            tags="content",
+        )
+        cells_item = screen.create_text(
+            18,
+            52,
+            text="",
+            anchor="nw",
+            fill=TEXT_FG,
+            font=CELL_FONT,
+            tags="content",
         )
 
-        tk.Label(
-            screen,
-            textvariable=self._player_var,
-            bg=CARD_BG,
-            fg=TEXT_FG,
-            font=PLAYER_FONT,
-        ).pack(anchor="w")
-        tk.Label(
-            screen,
-            textvariable=self._cells_var,
-            bg=CARD_BG,
-            fg=TEXT_FG,
-            font=CELL_FONT,
-            anchor="w",
-        ).pack(anchor="w", pady=(4, 12))
+        def sync_text(*_args) -> None:
+            """Mirror StringVar updates onto the canvas text items."""
+            screen.itemconfigure(
+                player_item,
+                text=self._player_var.get(),
+            )
+            screen.itemconfigure(
+                cells_item,
+                text=self._cells_var.get(),
+            )
 
-        controls = tk.Frame(screen, bg=CARD_BG)
-        controls.pack(fill="x", pady=(0, 8))
+        self._player_var.trace_add("write", sync_text)
+        self._cells_var.trace_add("write", sync_text)
+
         self._orientation_button = self._make_button(
-            controls,
+            screen,
             "Rotate [R]",
             self._toggle_orientation,
             secondary=True,
         )
-        self._orientation_button.grid(row=0, column=0)
-
+        self._orientation_button.place(x=18, y=self._controls_y)
+        self._hide_button_x = (
+            18 + self._orientation_button.winfo_reqwidth() + 12
+        )
         self._hide_button = self._make_button(
-            controls,
+            screen,
             "Hide screen / Next player",
             self._hide_board,
         )
-        self._hide_button.grid(row=0, column=1, padx=(12, 0))
-        self._hide_button.grid_remove()
+        self._board_top = (
+            self._controls_y
+            + self._orientation_button.winfo_reqheight()
+            + 12
+        )
 
         self._board_host = NoiseCanvas(screen, CARD_BG, NOISE_COLOR)
-        self._board_host.pack(fill="both", expand=True, pady=(4, 8))
+        screen.bind(
+            "<Configure>",
+            self._on_placement_screen_configure,
+            add="+",
+        )
         self._board_host.bind(
             "<Configure>",
             self._on_board_host_configure,
@@ -485,16 +916,33 @@ class BattleshipApp(tk.Tk):
             self._board_views[player] = view
         return screen
 
-    def _build_privacy_screen(self) -> tk.Frame:
-        """Build the handoff screen with only the ready button."""
-        screen = tk.Frame(
-            self._screen_container,
-            bg=CARD_BG,
-            padx=24,
-            pady=24,
-            highlightthickness=1,
-            highlightbackground=GRID_LINE,
+    def _on_placement_screen_configure(self, event: tk.Event) -> None:
+        """Resize the board host and keep controls positioned."""
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        self._board_host.place(
+            x=18,
+            y=self._board_top,
+            width=max(width - 36, 1),
+            height=max(height - self._board_top - 16, 1),
         )
+        self._place_hide_button()
+
+    def _place_hide_button(self) -> None:
+        """Show or hide the next-player action below the labels."""
+        if self._hide_button is None:
+            return
+        if self._hide_button_visible:
+            self._hide_button.place(
+                x=self._hide_button_x,
+                y=self._controls_y,
+            )
+        else:
+            self._hide_button.place_forget()
+
+    def _build_privacy_screen(self) -> PaperCanvas:
+        """Build the handoff screen with only the ready button."""
+        screen = PaperCanvas(self._background)
         self._privacy_button = self._make_button(
             screen,
             "",
@@ -508,44 +956,58 @@ class BattleshipApp(tk.Tk):
         self._privacy_button.place(relx=0.5, rely=0.5, anchor="center")
         return screen
 
-    def _build_complete_screen(self) -> tk.Frame:
+    def _build_complete_screen(self) -> PaperCanvas:
         """Build the final screen shown after both ships are placed."""
-        screen = tk.Frame(
-            self._screen_container,
-            bg=CARD_BG,
-            padx=24,
-            pady=24,
-            highlightthickness=1,
-            highlightbackground=GRID_LINE,
-        )
-        center = tk.Frame(screen, bg=CARD_BG)
-        center.place(relx=0.5, rely=0.5, anchor="center")
-
-        tk.Label(
-            center,
+        screen = PaperCanvas(self._background)
+        self._complete_title_item = screen.create_text(
+            0,
+            0,
             text="Strategising Complete!",
-            bg=CARD_BG,
-            fg=HEADER_FG,
+            anchor="center",
+            fill=HEADER_FG,
             font=TITLE_FONT,
-        ).pack(pady=(0, 12))
-        self._complete_label = tk.Label(
-            center,
-            text="",
-            bg=CARD_BG,
-            fg=TEXT_FG,
-            font=PLAYER_FONT,
-            justify="center",
-            wraplength=560,
+            tags="content",
         )
-        self._complete_label.pack(pady=(0, 20))
-        self._make_button(
-            center,
+        restart = self._make_button(
+            screen,
             "Reîncepe plasarea",
             self._restart,
             secondary=True,
-        ).pack(pady=(0, 8))
-        self._make_button(center, "Închide aplicația", self._exit_app).pack()
+        )
+        restart.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            y=10,
+        )
+        restart_height = restart.winfo_reqheight()
+        close = self._make_button(
+            screen,
+            "Închide aplicația",
+            self._exit_app,
+        )
+        close.place(
+            relx=0.5,
+            rely=0.5,
+            anchor="center",
+            y=10 + restart_height + 10,
+        )
+        screen.bind(
+            "<Configure>",
+            self._on_complete_screen_configure,
+            add="+",
+        )
         return screen
+
+    def _on_complete_screen_configure(self, event: tk.Event) -> None:
+        """Center the completion title and redraw the paper noise."""
+        if self._complete_title_item is not None:
+            self._complete_screen.coords(
+                self._complete_title_item,
+                max(event.width, 1) / 2.0,
+                max(event.height, 1) / 2.0 - 50,
+            )
+        self._complete_screen.tag_raise("content")
 
     def _make_button(
         self,
@@ -554,14 +1016,15 @@ class BattleshipApp(tk.Tk):
         command: Callable[[], None],
         *,
         secondary: bool = False,
-    ) -> tk.Button:
-        """Create a consistently styled action button."""
+    ) -> RoundedButton:
+        """Create a consistently styled rounded action button."""
         background = SECONDARY_BG if secondary else ACCENT_BG
         active_background = (
             SECONDARY_ACTIVE_BG if secondary else ACCENT_ACTIVE_BG
         )
         foreground = SECONDARY_FG if secondary else BUTTON_FG
-        return tk.Button(
+        surface = master if isinstance(master, PaperCanvas) else None
+        return RoundedButton(
             master,
             text=text,
             command=command,
@@ -570,16 +1033,14 @@ class BattleshipApp(tk.Tk):
             activebackground=active_background,
             activeforeground=foreground,
             font=BUTTON_FONT,
-            relief="flat",
-            bd=0,
             padx=12,
             pady=6,
-            cursor="hand2",
+            surface=surface,
         )
 
-    def _show_screen(self, screen: tk.Frame) -> None:
+    def _show_screen(self, screen: PaperCanvas) -> None:
         """Raise the requested screen above the other stacked screens."""
-        screen.tkraise()
+        tk.Misc.tkraise(screen)
         self.update_idletasks()
 
     def _layout_active_board(self) -> None:
@@ -590,6 +1051,10 @@ class BattleshipApp(tk.Tk):
         if side <= 1:
             side = 420
         active_view = self._active_view()
+        active_view.set_noise_offset(
+            max((width - side) // 2, 0),
+            max((height - side) // 2, 0),
+        )
         for view in self._board_views.values():
             if view is not active_view:
                 view.place_forget()
@@ -677,8 +1142,8 @@ class BattleshipApp(tk.Tk):
     def _show_placement_screen(self) -> None:
         """Show the active player's board and reset the placement controls."""
         self._cancel_leave_job()
-        if self._hide_button is not None:
-            self._hide_button.grid_remove()
+        self._hide_button_visible = False
+        self._place_hide_button()
         if self._orientation_button is not None:
             self._orientation_button.configure(state=tk.NORMAL)
         for view in self._board_views.values():
@@ -734,9 +1199,10 @@ class BattleshipApp(tk.Tk):
             if self._session.active_player == self._session.players[0]:
                 text = "Hide screen / Next player"
             else:
-                text = "Hide screen / Finalizează"
+                text = "Next Step"
             self._hide_button.configure(text=text)
-            self._hide_button.grid()
+            self._hide_button_visible = True
+            self._place_hide_button()
 
     def _toggle_orientation(self) -> None:
         """Rotate the pending ship and refresh an active preview."""
@@ -787,14 +1253,16 @@ class BattleshipApp(tk.Tk):
 
     def _show_complete_screen(self) -> None:
         """Display the completion screen with both boards still hidden."""
-        if self._complete_label is not None:
-            self._complete_label.configure(
-                text=(
-                    "Ambele nave au fost plasate.\n"
-                    "Tablele rămân ascunse până la următoarea etapă."
-                )
-            )
         self._show_screen(self._complete_screen)
+        width = max(self._complete_screen.winfo_width(), 1)
+        height = max(self._complete_screen.winfo_height(), 1)
+        if self._complete_title_item is not None:
+            self._complete_screen.coords(
+                self._complete_title_item,
+                width / 2.0,
+                height / 2.0 - 50,
+            )
+        self._complete_screen.tag_raise("content")
 
     def _restart(self) -> None:
         """Reset the session and clear both board views."""
