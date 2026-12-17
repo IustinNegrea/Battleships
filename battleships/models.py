@@ -25,10 +25,13 @@ class FleetShip:
     Attributes:
         name: Human-readable ship class name.
         length: Number of contiguous cells the ship occupies.
+        decoy: When True, the ship is a mine/decoy. It can be hit but does
+            not count toward sinking the fleet.
     """
 
     name: str
     length: int
+    decoy: bool = False
 
 
 DEFAULT_FLEET: Tuple[FleetShip, ...] = (
@@ -316,11 +319,14 @@ class Ship:
         start: Cell containing the first segment of the ship.
         orientation: Axis along which the remaining segments are placed.
         length: Number of cells occupied by the ship.
+        decoy: When True, this is a mine/decoy and does not count toward
+            winning.
     """
 
     start: Coordinate
     orientation: Orientation
     length: int
+    decoy: bool = False
 
     def __post_init__(self) -> None:
         """Validate the types and length of the ship description."""
@@ -330,6 +336,8 @@ class Ship:
             raise TypeError("Ship orientation must be an Orientation.")
         if not _is_int(self.length) or self.length < 1:
             raise ValueError("Ship length must be a positive integer.")
+        if not isinstance(self.decoy, bool):
+            raise TypeError("Ship decoy must be a boolean.")
 
     @property
     def cells(self) -> Tuple[Coordinate, ...]:

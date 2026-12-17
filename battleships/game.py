@@ -200,6 +200,7 @@ class BattleshipGame:
         orientation: Union[Orientation, str] = Orientation.HORIZONTAL,
         *,
         length: Optional[int] = None,
+        decoy: bool = False,
     ) -> Ship:
         """Place one ship from player's fleet according to the board rules.
 
@@ -212,6 +213,7 @@ class BattleshipGame:
                 :meth:`~battleships.board.Board.place_ship`.
             orientation: Orientation in any accepted form.
             length: Optional length of the ship to place.
+            decoy: Mark the ship as a mine/decoy.
 
         Returns:
             The newly placed :class:`~battleships.models.Ship`.
@@ -225,6 +227,7 @@ class BattleshipGame:
             start,
             orientation,
             length=length,
+            decoy=decoy,
         )
 
     def fire(self, shooter: str, target: CoordinateLike) -> ShotResult:

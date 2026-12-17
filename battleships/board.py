@@ -180,10 +180,16 @@ class Board:
 
     @property
     def is_sunk(self) -> bool:
-        """Return whether the entire fleet is placed and all ships sunk."""
+        """Return whether all non-decoy ships are placed and sunk.
+
+        Decoy ships (mines) are ignored for the win condition.
+        """
         if not self.has_all_ships:
             return False
-        return all(self.is_ship_sunk(ship) for ship in self._ships)
+        real_ships = [ship for ship in self._ships if not ship.decoy]
+        if not real_ships:
+            return False
+        return all(self.is_ship_sunk(ship) for ship in real_ships)
 
     @property
     def remaining_ship_cells(self) -> int:
@@ -196,6 +202,7 @@ class Board:
         orientation: Union[Orientation, str] = Orientation.HORIZONTAL,
         *,
         length: Optional[int] = None,
+        decoy: bool = False,
     ) -> Ship:
         """Place one ship from the remaining fleet on this board.
 
@@ -210,6 +217,7 @@ class Board:
                 ``"horizontal"``, ``"v"``, ``"vertical"`` (case-insensitive).
             length: Optional length of the ship to place. Defaults to the
                 next unplaced length in :attr:`remaining_lengths`.
+            decoy: Mark the ship as a mine/decoy (does not count toward win).
 
         Returns:
             The newly placed, immutable :class:`Ship`.
@@ -247,6 +255,7 @@ class Board:
             start_coordinate,
             normalized_orientation,
             target_length,
+            decoy=decoy,
         )
         if any(not self.is_inside(cell) for cell in ship.cells):
             start_label = start_coordinate.to_algebraic(self._size)
@@ -302,7 +311,7 @@ class Board:
                 cell == coordinate or cell in self._shots
                 for cell in hit_ship.cells
             )
-            if other_cells_hit:
+            if other_cells_hit and not hit_ship.decoy:
                 result = ShotResult.SUNK
             else:
                 result = ShotResult.HIT

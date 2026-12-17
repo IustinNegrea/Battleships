@@ -23,6 +23,8 @@ from .firing import FiringPhase, FiringSession
 from .models import (
     CellState,
     Coordinate,
+    DEFAULT_FLEET,
+    FleetShip,
     Orientation,
     ShotResult,
     column_index_to_label,
@@ -83,7 +85,27 @@ FLEET_PANEL_WIDTH = 268
 STRIKE_COLOR = "#000000"
 MENU_TITLE_OFFSET = 0.24
 DIALOG_WIDTH = 560
-DIALOG_HEIGHT = 340
+DIALOG_HEIGHT = 380
+
+GAME_MODES = (
+    {
+        "key": "classic",
+        "label": "Classic 10x10",
+        "board_size": 10,
+        "fleet": DEFAULT_FLEET,
+    },
+    {
+        "key": "mines",
+        "label": "Mines 15x15",
+        "board_size": 15,
+        "fleet": DEFAULT_FLEET + (
+            FleetShip("Destroyer", 5),
+            FleetShip("Mine", 1, decoy=True),
+            FleetShip("Mine", 1, decoy=True),
+            FleetShip("Mine", 1, decoy=True),
+        ),
+    },
+)
 
 
 class NoiseCanvas(tk.Canvas):
@@ -1345,7 +1367,8 @@ class BattleshipApp(tk.Tk):
         self._player_names: Tuple[str, str] = ("Player A", "Player B")
         self._player1_var = tk.StringVar(value=self._player_names[0])
         self._player2_var = tk.StringVar(value=self._player_names[1])
-        self._session = PlacementSession(self._player_names)
+        self._mode_index = 0
+        self._session = self._new_session(self._player_names)
         self._player_var = tk.StringVar()
         self._cells_var = tk.StringVar()
         self._hover_coordinate: Optional[Coordinate] = None
@@ -1375,6 +1398,10 @@ class BattleshipApp(tk.Tk):
         self._player1_entry: Optional[tk.Entry] = None
         self._player2_entry: Optional[tk.Entry] = None
         self._fullscreen_button: Optional[RoundedButton] = None
+        self._mode_button: Optional[RoundedButton] = None
+        self._mode_screen: Optional[PaperCanvas] = None
+        self._mode_title_item: Optional[int] = None
+        self._mode_subtitle_item: Optional[int] = None
         self._fullscreen = False
         self._winner_dialog: Optional[tk.Toplevel] = None
         self._winner_restart_button: Optional[RoundedButton] = None
@@ -1397,7 +1424,7 @@ class BattleshipApp(tk.Tk):
         self.bind_all("<Shift_R>", self._handle_prev_ship_key)
         self.bind_all("<Control_L>", self._handle_next_ship_key)
         self.bind_all("<Control_R>", self._handle_next_ship_key)
-        for index in range(1, 6):
+        for index in range(1, 10):
             self.bind_all(
                 f"<Key-{index}>",
                 lambda _e, idx=index - 1: self._handle_number_ship_key(idx),
@@ -1405,6 +1432,106 @@ class BattleshipApp(tk.Tk):
         self.bind_all("<F11>", self._handle_fullscreen_key)
         self.bind_all("<Escape>", self._handle_escape_key)
         self._show_menu()
+
+    def _current_mode(self) -> dict:
+        """Return the currently selected game mode configuration."""
+        return GAME_MODES[self._mode_index]
+
+    def _new_session(self, player_names: Tuple[str, str]) -> PlacementSession:
+        """Create a placement session for the selected mode."""
+        mode = self._current_mode()
+        return PlacementSession(
+            player_names,
+            board_size=mode["board_size"],
+            fleet=mode["fleet"],
+        )
+
+    def _mode_label(self) -> str:
+        """Return the label shown on the mode selector button."""
+        return f"Mode: {self._current_mode()['label']}"
+
+    def _cycle_mode(self) -> None:
+        """Switch to the next game mode and reset the match."""
+        self._mode_index = (self._mode_index + 1) % len(GAME_MODES)
+        if self._mode_button is not None:
+            self._mode_button.configure(text=self._mode_label())
+        self._update_options_rules()
+        self._apply_mode_change()
+
+    def _apply_mode_change(self) -> None:
+        """Reset the current session to match the selected mode."""
+        self._cancel_leave_job()
+        self._close_winner_dialog()
+        self._firing = None
+        self._session = self._new_session(self._player_names)
+        self._strike_offsets.clear()
+        self._hover_coordinate = None
+        self._rebuild_boards()
+
+    def _update_options_rules(self) -> None:
+        """Refresh options screen rule lines for the selected mode."""
+        mode = self._current_mode()
+        fleet = mode["fleet"]
+        ship_count = sum(1 for s in fleet if not s.decoy)
+        mine_count = sum(1 for s in fleet if s.decoy)
+        line1 = f"Each player places {len(fleet)} pieces on a "
+        line1 += f"{mode['board_size']} x {mode['board_size']} board."
+        line2 = "Players alternate shots."
+        if mine_count:
+            line3 = (
+                f"Sink all {ship_count} enemy ships to win. "
+                "Mines are decoys (HIT, no sink)."
+            )
+        else:
+            line3 = "Sink the entire enemy fleet to win."
+        texts = (line1, line2, line3)
+        for item, text in zip(self._options_rule_lines, texts):
+            self._options_screen.itemconfigure(item, text=text)
+
+    def _rebuild_boards(self) -> None:
+        """Rebuild board-dependent screens for the selected mode."""
+        for screen_name in (
+            "_placement_screen",
+            "_privacy_screen",
+            "_complete_screen",
+            "_firing_screen",
+        ):
+            screen = getattr(self, screen_name, None)
+            if screen is not None:
+                screen.destroy()
+        self._board_views = {}
+        self._fire_views = {}
+        self._hide_button = None
+        self._orientation_button = None
+        self._placement_menu_button = None
+        self._privacy_button = None
+        self._complete_title_item = None
+        self._turn_item = None
+        self._fire_status_item = None
+        self._ready_button = None
+        self._surrender_button = None
+        self._fleet_canvas = None
+
+        self._placement_screen = self._build_placement_screen()
+        self._privacy_screen = self._build_privacy_screen()
+        self._complete_screen = self._build_complete_screen()
+        self._firing_screen = self._build_firing_screen()
+
+        screen_top = HEADER_TOP + HEADER_HEIGHT + SCREEN_GAP
+        for screen in (
+            self._placement_screen,
+            self._privacy_screen,
+            self._complete_screen,
+            self._firing_screen,
+        ):
+            screen.place(
+                x=OUTER_MARGIN,
+                y=screen_top,
+                relwidth=1.0,
+                width=-(2 * OUTER_MARGIN),
+                relheight=1.0,
+                height=-(screen_top + BOTTOM_MARGIN),
+            )
 
     def _build_ui(self) -> None:
         """Build the wooden table background, header and switchable screens."""
@@ -1439,12 +1566,13 @@ class BattleshipApp(tk.Tk):
 
         self._menu_screen = self._build_menu_screen()
         self._options_screen = self._build_options_screen()
+        self._mode_screen = self._build_mode_screen()
         self._placement_screen = self._build_placement_screen()
         self._privacy_screen = self._build_privacy_screen()
         self._complete_screen = self._build_complete_screen()
         self._firing_screen = self._build_firing_screen()
 
-        for screen in (self._menu_screen, self._options_screen):
+        for screen in (self._menu_screen, self._options_screen, self._mode_screen):
             screen.place(
                 x=OUTER_MARGIN,
                 y=HEADER_TOP,
@@ -1480,6 +1608,70 @@ class BattleshipApp(tk.Tk):
             height=HEADER_HEIGHT,
         )
         tk.Misc.tkraise(self._header)
+
+    def _build_mode_screen(self) -> PaperCanvas:
+        """Build the mode selection screen shown after pressing START."""
+        screen = PaperCanvas(self._background)
+        self._mode_title_item = screen.create_text(
+            0, 0, text="SELECT MODE", anchor="center",
+            fill=HEADER_FG, font=MENU_TITLE_FONT, tags="content",
+        )
+        self._mode_subtitle_item = screen.create_text(
+            0, 0, text="Choose a game mode to start.", anchor="center",
+            fill=MUTED_FG, font=MENU_SUBTITLE_FONT, tags="content",
+        )
+
+        for index, mode in enumerate(GAME_MODES):
+            button = self._make_button(
+                screen,
+                mode["label"],
+                command=lambda i=index: self._start_game_with_mode(i),
+                font=(FONT_FAMILY, 14, "bold"),
+                padx=28,
+                pady=14,
+            )
+            button.place(relx=0.5, rely=0.44 + index * 0.14, anchor="center")
+
+        back = self._make_button(
+            screen,
+            "Back",
+            self._show_menu,
+            secondary=True,
+            font=(FONT_FAMILY, 12, "bold"),
+            padx=22,
+            pady=10,
+        )
+        back.place(relx=0.5, rely=0.80, anchor="center")
+        screen.bind("<Configure>", self._on_mode_screen_configure, add="+")
+        return screen
+
+    def _on_mode_screen_configure(self, event: tk.Event) -> None:
+        """Center mode selection title and subtitle."""
+        width = max(event.width, 1)
+        height = max(event.height, 1)
+        cx = width / 2.0
+        if getattr(self, "_mode_title_item", None) is not None:
+            self._mode_screen.coords(self._mode_title_item, cx, height * 0.26)
+        if getattr(self, "_mode_subtitle_item", None) is not None:
+            self._mode_screen.coords(
+                self._mode_subtitle_item, cx, height * 0.33
+            )
+
+    def _show_mode_screen(self) -> None:
+        """Show mode selection screen."""
+        self._show_screen(self._mode_screen)
+
+    def _start_game_with_mode(self, mode_index: int) -> None:
+        """Start a new match using the selected mode."""
+        self._mode_index = mode_index
+        if self._mode_button is not None:
+            self._mode_button.configure(text=self._mode_label())
+        self._update_options_rules()
+        self._apply_player_names()
+        self._session = self._new_session(self._player_names)
+        self._rebuild_boards()
+        self._place_header()
+        self._restart()
 
     def _build_menu_screen(self) -> PaperCanvas:
         """Build the start menu with START, OPTIONS and EXIT actions."""
@@ -1653,11 +1845,19 @@ class BattleshipApp(tk.Tk):
             textvariable=self._player2_var,
             **entry_style,
         )
-        rule_texts = (
-            "Each player hides 5 ships on a 10 x 10 board.",
-            "Players alternate shots.",
-            "Sink the entire enemy fleet to win.",
-        )
+        mode = self._current_mode()
+        fleet = mode["fleet"]
+        ship_count = sum(1 for s in fleet if not s.decoy)
+        mine_count = sum(1 for s in fleet if s.decoy)
+        line1 = f"Each player places {len(fleet)} pieces on a "
+        line1 += f"{mode['board_size']} x {mode['board_size']} board."
+        line3 = "Sink the entire enemy fleet to win."
+        if mine_count:
+            line3 = (
+                f"Sink all {ship_count} enemy ships to win. "
+                "Mines are decoys (HIT, no sink)."
+            )
+        rule_texts = (line1, "Players alternate shots.", line3)
         self._options_rule_lines = [
             screen.create_text(
                 0,
@@ -1673,8 +1873,8 @@ class BattleshipApp(tk.Tk):
         control_texts = (
             "CONTROLS (READ-ONLY)",
             "R : Rotate ship",
-            "Shift / Ctrl / 1-5 : Select ship",
-            "Enter : Next player / Ready",
+            "Shift / Ctrl / 1-9 : Select ship",
+            "Enter / Space : Next player / Ready",
             "F11 / Esc : Fullscreen / Exit",
         )
         self._options_control_lines = [
@@ -1780,6 +1980,8 @@ class BattleshipApp(tk.Tk):
 
         def sync_text(*_args) -> None:
             """Mirror StringVar updates onto the canvas text items."""
+            if not screen.winfo_exists():
+                return
             screen.itemconfigure(
                 player_item,
                 text=self._player_var.get(),
@@ -1934,37 +2136,46 @@ class BattleshipApp(tk.Tk):
             screen,
             "Start firing",
             self._start_firing,
+            font=(FONT_FAMILY, 14, "bold"),
+            padx=30,
+            pady=14,
         )
         start_height = start.winfo_reqheight()
         start.place(
             relx=0.5,
             rely=0.5,
             anchor="center",
-            y=-24,
+            y=-34,
         )
         restart = self._make_button(
             screen,
             "Restart placement",
             self._restart,
             secondary=True,
+            font=(FONT_FAMILY, 12, "bold"),
+            padx=24,
+            pady=10,
         )
         restart_height = restart.winfo_reqheight()
         restart.place(
             relx=0.5,
             rely=0.5,
             anchor="center",
-            y=-24 + start_height + 10,
+            y=-34 + start_height + 14,
         )
         menu_button = self._make_button(
             screen,
             "Return to main menu",
             self._show_menu,
+            font=(FONT_FAMILY, 12, "bold"),
+            padx=24,
+            pady=10,
         )
         menu_button.place(
             relx=0.5,
             rely=0.5,
             anchor="center",
-            y=-24 + start_height + 10 + restart_height + 10,
+            y=-34 + start_height + 14 + restart_height + 14,
         )
         screen.bind(
             "<Configure>",
@@ -2272,6 +2483,9 @@ class BattleshipApp(tk.Tk):
         command: Callable[[], None],
         *,
         secondary: bool = False,
+        font: Tuple = BUTTON_FONT,
+        padx: int = 12,
+        pady: int = 6,
     ) -> RoundedButton:
         """Create a consistently styled rounded action button."""
         background = SECONDARY_BG if secondary else ACCENT_BG
@@ -2288,9 +2502,9 @@ class BattleshipApp(tk.Tk):
             fg=foreground,
             activebackground=active_background,
             activeforeground=foreground,
-            font=BUTTON_FONT,
-            padx=12,
-            pady=6,
+            font=font,
+            padx=padx,
+            pady=pady,
             surface=surface,
         )
 
@@ -2298,8 +2512,9 @@ class BattleshipApp(tk.Tk):
         """Raise the requested screen above the other stacked screens."""
         self._current_screen = screen
         tk.Misc.tkraise(screen)
-        self.focus_set()
         self.update_idletasks()
+        self.focus_set()
+        self.after_idle(self.focus_set)
 
     def _show_menu(self) -> None:
         """Hide the game header and raise the start menu."""
@@ -2322,7 +2537,7 @@ class BattleshipApp(tk.Tk):
             self._player_names = new_names
             self._board_views = dict(zip(new_names, old_board_views))
             self._fire_views = dict(zip(new_names, old_fire_views))
-            self._session = PlacementSession(self._player_names)
+            self._session = self._new_session(self._player_names)
 
     def _leave_options(self) -> None:
         """Save player names and return to the start menu."""
@@ -2335,10 +2550,8 @@ class BattleshipApp(tk.Tk):
         self._show_screen(self._options_screen)
 
     def _start_game(self) -> None:
-        """Start a fresh match from the menu."""
-        self._apply_player_names()
-        self._place_header()
-        self._restart()
+        """Open mode selection before starting a new match."""
+        self._show_mode_screen()
 
     def _toggle_fullscreen(self) -> None:
         """Switch the window between windowed and fullscreen mode."""
@@ -2400,8 +2613,8 @@ class BattleshipApp(tk.Tk):
             )
         else:
             lines = (
-                f"{winner} sank {loser}'s fleet",
-                f"in {winner_shots} shots.",
+                f"{winner} sank {loser}'s fleet.",
+                f"Shots - {winner}: {winner_shots} | {loser}: {loser_shots}",
             )
         msg_y = 114
         for idx, line in enumerate(lines):
@@ -2428,11 +2641,14 @@ class BattleshipApp(tk.Tk):
             paper,
             "Restart match",
             self._restart,
+            font=(FONT_FAMILY, 13, "bold"),
+            padx=28,
+            pady=12,
         )
         restart.place(
             relx=0.5,
             rely=1.0,
-            y=-76,
+            y=-92,
             anchor="center",
         )
         menu_button = self._make_button(
@@ -2440,11 +2656,14 @@ class BattleshipApp(tk.Tk):
             "Return to main menu",
             self._show_menu,
             secondary=True,
+            font=(FONT_FAMILY, 12, "bold"),
+            padx=24,
+            pady=10,
         )
         menu_button.place(
             relx=0.5,
             rely=1.0,
-            y=-24,
+            y=-28,
             anchor="center",
         )
         self._winner_restart_button = restart
@@ -2762,11 +2981,15 @@ class BattleshipApp(tk.Tk):
             self._cells_var.set("")
 
     def _editing_text_input(self) -> bool:
-        """Return whether focus is currently inside a text Entry widget."""
+        """Return whether focus is inside an options text Entry widget."""
         try:
-            return isinstance(self.focus_get(), tk.Entry)
+            focused = self.focus_get()
         except tk.TclError:
             return False
+        return (
+            self._current_screen is self._options_screen
+            and focused in (self._player1_entry, self._player2_entry)
+        )
 
     def _handle_rotate_key(self, _event: tk.Event) -> None:
         """Rotate the ship when R is pressed on the placement screen."""

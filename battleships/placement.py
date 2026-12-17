@@ -285,11 +285,13 @@ class PlacementSession:
         preview = self.preview(start)
         if not preview.is_valid or self._selected_index is None:
             raise InvalidPlacementError(preview.reason)
+        spec = self._fleet[self._selected_index]
         ship = self._game.place_ship(
             self.active_player,
             preview.start,
             preview.orientation,
-            length=self._fleet[self._selected_index].length,
+            length=spec.length,
+            decoy=spec.decoy,
         )
         self._placed_indices.add(self._selected_index)
         next_index = next(
