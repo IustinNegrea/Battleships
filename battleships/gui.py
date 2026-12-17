@@ -15,6 +15,8 @@ import tkinter as tk
 import tkinter.font as tkfont
 from typing import Callable, Dict, Optional, Set, Tuple
 
+from PIL import Image, ImageTk
+
 from .board import Board
 from .errors import BattleshipError, DuplicateShotError
 from .firing import FiringPhase, FiringSession
@@ -55,33 +57,37 @@ CARD_RADIUS = 10
 BUTTON_RADIUS = 6
 OUTER_MARGIN = 20
 HEADER_TOP = 18
-HEADER_HEIGHT = 88
+HEADER_HEIGHT = 102
 SCREEN_GAP = 14
 BOTTOM_MARGIN = 18
 BACKGROUND_NOISE = WATER_COLOR
 DISABLED_FG = "#b8a587"
 
-TITLE_FONT = ("Segoe UI", 22, "bold")
-SUBTITLE_FONT = ("Segoe UI", 11)
-PLAYER_FONT = ("Segoe UI", 16, "bold")
-BODY_FONT = ("Segoe UI", 10)
-SMALL_FONT = ("Segoe UI", 9)
-COORD_FONT = ("Segoe UI", 12, "bold")
-CELL_FONT = ("Segoe UI", 11, "bold")
-STATUS_FONT = ("Segoe UI", 11)
-BUTTON_FONT = ("Segoe UI", 10, "bold")
-MENU_TITLE_FONT = ("Segoe UI", 40, "bold")
-MENU_SUBTITLE_FONT = ("Segoe UI", 13)
-MENU_BUTTON_FONT = ("Segoe UI", 14, "bold")
-DIALOG_TITLE_FONT = ("Segoe UI", 24, "bold")
+FONT_FAMILY = "Arcade Normal"
 
-MENU_TITLE_OFFSET = 0.26
-DIALOG_WIDTH = 460
-DIALOG_HEIGHT = 300
+TITLE_FONT = (FONT_FAMILY, 18, "bold")
+SUBTITLE_FONT = (FONT_FAMILY, 10)
+PLAYER_FONT = (FONT_FAMILY, 12, "bold")
+BODY_FONT = (FONT_FAMILY, 10)
+SMALL_FONT = (FONT_FAMILY, 10)
+COORD_FONT = (FONT_FAMILY, 11, "bold")
+CELL_FONT = (FONT_FAMILY, 10, "bold")
+STATUS_FONT = (FONT_FAMILY, 10)
+BUTTON_FONT = (FONT_FAMILY, 10, "bold")
+MENU_TITLE_FONT = (FONT_FAMILY, 26, "bold")
+MENU_SUBTITLE_FONT = (FONT_FAMILY, 11)
+MENU_BUTTON_FONT = (FONT_FAMILY, 12, "bold")
+DIALOG_TITLE_FONT = (FONT_FAMILY, 18, "bold")
+
+FLEET_PANEL_WIDTH = 268
+STRIKE_COLOR = "#000000"
+MENU_TITLE_OFFSET = 0.24
+DIALOG_WIDTH = 560
+DIALOG_HEIGHT = 340
 
 
 class NoiseCanvas(tk.Canvas):
-    """Canvas that tiles a subtle noise texture on its background."""
+    """Canvas that tiles a procedural wood, paper or noise texture."""
 
     def __init__(
         self,
@@ -89,14 +95,16 @@ class NoiseCanvas(tk.Canvas):
         background: str,
         noise: str,
         *,
-        tile_size: int = 64,
+        tile_size: int = 128,
         density: int = 90,
         seed: int = 42,
         radius: int = 0,
         border: Optional[str] = None,
         outer_background: str = WINDOW_BG,
+        texture: str = "noise",
+        burnt_edges: bool = False,
     ) -> None:
-        """Create the noise tile and redraw it whenever the canvas resizes."""
+        """Create the texture tile and redraw on canvas resize."""
         super().__init__(
             master,
             bg=outer_background if radius else background,
@@ -110,14 +118,109 @@ class NoiseCanvas(tk.Canvas):
         self._border = border
         self._outer_background = outer_background
         self._offset = (0, 0)
-        self._tile = self._make_tile(
-            background,
-            noise,
-            tile_size,
-            density,
-            seed,
-        )
+        self._texture = texture
+        self._burnt_edges = burnt_edges
+        self._paper_tiles: Tuple[ImageTk.PhotoImage, ...] = ()
+        if texture == "wood":
+            self._tile = self._make_wood_tile(tile_size, seed)
+        elif texture == "paper":
+            self._paper_tiles = self._make_paper_tiles(tile_size, seed)
+            self._tile = self._paper_tiles[0]
+        else:
+            self._tile = self._make_tile(
+                background,
+                noise,
+                tile_size,
+                density,
+                seed,
+            )
         self.bind("<Configure>", self._redraw)
+
+    def _make_wood_tile(
+        self,
+        tile_size: int,
+        seed: int,
+    ) -> ImageTk.PhotoImage:
+        """Generate a pixel-art wooden plank table texture with Pillow."""
+        grid = 48
+        rng = random.Random(seed)
+        palette = (
+            (32, 15, 4),
+            (44, 22, 7),
+            (56, 29, 10),
+            (68, 36, 13),
+            (82, 45, 17),
+        )
+        image = Image.new("RGB", (grid, grid))
+        pixels = image.load()
+        plank_height = 24
+        for y in range(grid):
+            plank = y // plank_height
+            local_y = y % plank_height
+            seam_x = (plank * 24 + 11) % grid
+            row_bias = rng.choice((-1, 0, 0, 1))
+            for x in range(grid):
+                if local_y == 0 or x == seam_x:
+                    pixels[x, y] = palette[0]
+                    continue
+                idx = 2 + row_bias
+                if rng.random() < 0.28:
+                    idx += rng.choice((-1, 1))
+                if local_y in (1, plank_height - 1) and rng.random() < 0.6:
+                    idx -= 1
+                idx = max(0, min(len(palette) - 1, idx))
+                pixels[x, y] = palette[idx]
+        for _ in range(5):
+            kx = rng.randrange(grid)
+            ky = rng.randrange(grid)
+            for dx in range(-2, 3):
+                pixels[(kx + dx) % grid, ky] = palette[0]
+        scaled = image.resize((tile_size, tile_size), Image.NEAREST)
+        return ImageTk.PhotoImage(scaled, master=self)
+
+    def _make_paper_tiles(
+        self,
+        tile_size: int,
+        seed: int,
+    ) -> Tuple[ImageTk.PhotoImage, ...]:
+        """Generate 8 rotated/flipped pixel-art parchment tile variants."""
+        grid = 48
+        rng = random.Random(seed + 101)
+        palette = (
+            (164, 130, 76),
+            (176, 144, 90),
+            (188, 156, 102),
+            (200, 172, 118),
+            (212, 186, 132),
+        )
+        levels = [[2 for _ in range(grid)] for _ in range(grid)]
+        for _ in range(18):
+            cx = rng.randrange(grid)
+            cy = rng.randrange(grid)
+            radius = rng.randint(3, 7)
+            delta = rng.choice((-1, 1))
+            for dy in range(-radius, radius + 1):
+                for dx in range(-radius, radius + 1):
+                    if dx * dx + dy * dy <= radius * radius:
+                        if rng.random() < 0.65:
+                            levels[(cy + dy) % grid][(cx + dx) % grid] += delta
+        image = Image.new("RGB", (grid, grid))
+        pixels = image.load()
+        for y in range(grid):
+            for x in range(grid):
+                idx = levels[y][x]
+                if rng.random() < 0.22:
+                    idx += rng.choice((-1, 1))
+                idx = max(0, min(len(palette) - 1, idx))
+                pixels[x, y] = palette[idx]
+        base = image.resize((tile_size, tile_size), Image.NEAREST)
+        flipped = base.transpose(Image.FLIP_LEFT_RIGHT)
+        variants = []
+        for source in (base, flipped):
+            for angle in (0, 90, 180, 270):
+                rotated = source.rotate(angle) if angle else source
+                variants.append(ImageTk.PhotoImage(rotated, master=self))
+        return tuple(variants)
 
     def _make_tile(
         self,
@@ -236,15 +339,26 @@ class NoiseCanvas(tk.Canvas):
         offset_x, offset_y = self._offset
         start_x = -(offset_x % self._tile_size)
         start_y = -(offset_y % self._tile_size)
-        for y in range(start_y, height, self._tile_size):
-            for x in range(start_x, width, self._tile_size):
+        y_values = range(start_y, height, self._tile_size)
+        x_values = range(start_x, width, self._tile_size)
+        for row_idx, y in enumerate(y_values):
+            for col_idx, x in enumerate(x_values):
+                if self._paper_tiles:
+                    variant = (
+                        row_idx * 73856093 ^ col_idx * 19349663
+                    ) % len(self._paper_tiles)
+                    tile = self._paper_tiles[variant]
+                else:
+                    tile = self._tile
                 self.create_image(
                     x,
                     y,
-                    image=self._tile,
+                    image=tile,
                     anchor="nw",
                     tags="noise",
                 )
+        if self._burnt_edges:
+            self._draw_burnt_edges(width, height)
         if self._radius > 0:
             for polygon in self._corner_polygons(
                 width, height, self._radius
@@ -264,12 +378,68 @@ class NoiseCanvas(tk.Canvas):
                 )
         self.tag_raise("content")
 
+    def _draw_burnt_edges(self, width: int, height: int) -> None:
+        """Draw pixel-art charred and singed edges around parchment."""
+        step = 4
+        rng = random.Random(99)
+        shades = ("#221004", "#3b200c", "#5c3718", "#7d5126")
+        for x in range(0, width, step):
+            depth_top = rng.randint(1, 3)
+            depth_bot = rng.randint(1, 3)
+            for layer in range(depth_top):
+                color = shades[min(layer, len(shades) - 1)]
+                self.create_rectangle(
+                    x,
+                    layer * step,
+                    x + step,
+                    (layer + 1) * step,
+                    fill=color,
+                    outline="",
+                    tags="frame",
+                )
+            for layer in range(depth_bot):
+                color = shades[min(layer, len(shades) - 1)]
+                self.create_rectangle(
+                    x,
+                    height - (layer + 1) * step,
+                    x + step,
+                    height - layer * step,
+                    fill=color,
+                    outline="",
+                    tags="frame",
+                )
+        for y in range(0, height, step):
+            depth_left = rng.randint(1, 3)
+            depth_right = rng.randint(1, 3)
+            for layer in range(depth_left):
+                color = shades[min(layer, len(shades) - 1)]
+                self.create_rectangle(
+                    layer * step,
+                    y,
+                    (layer + 1) * step,
+                    y + step,
+                    fill=color,
+                    outline="",
+                    tags="frame",
+                )
+            for layer in range(depth_right):
+                color = shades[min(layer, len(shades) - 1)]
+                self.create_rectangle(
+                    width - (layer + 1) * step,
+                    y,
+                    width - layer * step,
+                    y + step,
+                    fill=color,
+                    outline="",
+                    tags="frame",
+                )
+
 
 class PaperCanvas(NoiseCanvas):
-    """Rounded beige paper card with noise visible behind its content."""
+    """Rounded vintage paper card with procedural paper grain."""
 
     def __init__(self, master: tk.Misc) -> None:
-        """Create a paper card using the shared palette."""
+        """Create a paper card using the procedural paper texture."""
         super().__init__(
             master,
             CARD_BG,
@@ -277,6 +447,8 @@ class PaperCanvas(NoiseCanvas):
             radius=CARD_RADIUS,
             border=GRID_LINE,
             outer_background=WINDOW_BG,
+            texture="paper",
+            burnt_edges=True,
         )
 
 
@@ -548,7 +720,7 @@ class BoardGrid(NoiseCanvas):
         on_leave: Callable[[], None],
     ) -> None:
         """Create the noise background, cell state and pointer bindings."""
-        super().__init__(master, CARD_BG, NOISE_COLOR)
+        super().__init__(master, CARD_BG, NOISE_COLOR, texture="paper")
         self._size = size
         self._on_click = on_click
         self._on_enter = on_enter
@@ -560,6 +732,7 @@ class BoardGrid(NoiseCanvas):
         self._enabled = False
         self._hovered: Optional[Coordinate] = None
         self._cells: Dict[Coordinate, int] = {}
+        self._cell_noises: Dict[Coordinate, Tuple[int, ...]] = {}
         self._marks: Dict[Coordinate, Tuple[int, ...]] = {}
         self._origin_x = 0.0
         self._origin_y = 0.0
@@ -570,58 +743,40 @@ class BoardGrid(NoiseCanvas):
         self.bind("<Leave>", self._on_leave_event)
 
     @staticmethod
-    def _rounded_rect_points(
+    def _jittered_cell_points(
+        coordinate: Coordinate,
         left: float,
         top: float,
         right: float,
         bottom: float,
-        radius: float,
     ) -> list:
-        """Return a closed polygon approximating a rounded rectangle."""
-        r = max(
-            min(radius, (right - left) / 2.0, (bottom - top) / 2.0),
-            0.0,
+        """Return a cell polygon with organic random edge variations."""
+        rng = random.Random(
+            coordinate.row * 31 + coordinate.column * 97 + 7
         )
-        if r <= 0:
-            return [
-                (left, top),
-                (right, top),
-                (right, bottom),
-                (left, bottom),
-            ]
+        amp = max(1.0, min(2.2, (right - left) * 0.04))
+        steps = 4
         points = []
-        points += NoiseCanvas._arc_points(
-            right - r,
-            top + r,
-            r,
-            -math.pi / 2.0,
-            0.0,
-            steps=4,
-        )
-        points += NoiseCanvas._arc_points(
-            right - r,
-            bottom - r,
-            r,
-            0.0,
-            math.pi / 2.0,
-            steps=4,
-        )
-        points += NoiseCanvas._arc_points(
-            left + r,
-            bottom - r,
-            r,
-            math.pi / 2.0,
-            math.pi,
-            steps=4,
-        )
-        points += NoiseCanvas._arc_points(
-            left + r,
-            top + r,
-            r,
-            math.pi,
-            3.0 * math.pi / 2.0,
-            steps=4,
-        )
+        for i in range(steps):
+            t = i / steps
+            jx = rng.uniform(-amp * 0.4, amp * 0.4) if i else 0.0
+            jy = rng.uniform(-amp, amp) if i else 0.0
+            points.append((left + (right - left) * t + jx, top + jy))
+        for i in range(steps):
+            t = i / steps
+            jx = rng.uniform(-amp, amp) if i else 0.0
+            jy = rng.uniform(-amp * 0.4, amp * 0.4) if i else 0.0
+            points.append((right + jx, top + (bottom - top) * t + jy))
+        for i in range(steps):
+            t = i / steps
+            jx = rng.uniform(-amp * 0.4, amp * 0.4) if i else 0.0
+            jy = rng.uniform(-amp, amp) if i else 0.0
+            points.append((right - (right - left) * t + jx, bottom + jy))
+        for i in range(steps):
+            t = i / steps
+            jx = rng.uniform(-amp, amp) if i else 0.0
+            jy = rng.uniform(-amp * 0.4, amp * 0.4) if i else 0.0
+            points.append((left + jx, bottom - (bottom - top) * t + jy))
         return points
 
     def _redraw(self, event: tk.Event) -> None:
@@ -664,10 +819,14 @@ class BoardGrid(NoiseCanvas):
         )
 
     def _layout_board(self, width: int, height: int) -> None:
-        """Position rounded cells, coordinate labels and hit marks."""
+        """Position jittered cells, noise, ships, labels and hit marks."""
         self.delete("labels")
         self.delete("cells")
+        self.delete("cell_noise")
+        self.delete("ships")
+        self.delete("preview")
         self.delete("marks")
+        self._cell_noises = {}
         self._marks = {}
         side = min(width, height)
         gutter = (
@@ -682,22 +841,21 @@ class BoardGrid(NoiseCanvas):
         self._origin_y = origin_y
         self._gutter = float(gutter)
         self._cell = cell
-        tile = max(cell - 4.0, 1.0)
-        radius = max(3.0, min(7.0, tile * 0.14))
         for row in range(self._size):
             for column in range(self._size):
                 coordinate = Coordinate(row, column)
                 left, top, right, bottom = self._cell_box(coordinate)
                 item = self.create_polygon(
-                    self._rounded_rect_points(
+                    self._jittered_cell_points(
+                        coordinate,
                         left,
                         top,
                         right,
                         bottom,
-                        radius,
                     ),
                     fill=WATER_COLOR,
-                    outline="",
+                    outline="#241205",
+                    width=2,
                     tags="cells",
                 )
                 self._cells[coordinate] = item
@@ -773,9 +931,52 @@ class BoardGrid(NoiseCanvas):
         self._leave()
 
     def _paint_all(self) -> None:
-        """Repaint every cell from the current board state."""
+        """Repaint every cell, ship oval and hit mark from board state."""
         for coordinate in self._cells:
             self._paint(coordinate)
+        self._draw_all_ships()
+
+    def _clear_cell_noise(self, coordinate: Coordinate) -> None:
+        """Remove noise specks previously drawn inside a cell."""
+        for item in self._cell_noises.pop(coordinate, ()):
+            self.delete(item)
+
+    def _draw_cell_noise(
+        self,
+        coordinate: Coordinate,
+        is_miss: bool,
+    ) -> None:
+        """Draw deterministic pixel-art noise specks inside a cell."""
+        self._clear_cell_noise(coordinate)
+        left, top, right, bottom = self._cell_box(coordinate)
+        tile = right - left
+        if tile < 8:
+            return
+        rng = random.Random(
+            coordinate.row * 53 + coordinate.column * 131 + 19
+        )
+        shades = (
+            ("#85653d", "#ad8e63")
+            if is_miss
+            else ("#5f3b11", "#8a5e27")
+        )
+        speck = max(2.0, tile * 0.07)
+        items = []
+        for _ in range(7):
+            sx = rng.uniform(left + 3, max(left + 4, right - speck - 3))
+            sy = rng.uniform(top + 3, max(top + 4, bottom - speck - 3))
+            items.append(
+                self.create_rectangle(
+                    sx,
+                    sy,
+                    sx + speck,
+                    sy + speck,
+                    fill=rng.choice(shades),
+                    outline="",
+                    tags="cell_noise",
+                )
+            )
+        self._cell_noises[coordinate] = tuple(items)
 
     def _clear_mark(self, coordinate: Coordinate) -> None:
         """Remove any hit mark previously drawn over a cell."""
@@ -783,46 +984,148 @@ class BoardGrid(NoiseCanvas):
             self.delete(item)
 
     def _draw_hit_mark(self, coordinate: Coordinate) -> None:
-        """Draw a large red X over a hit cell."""
+        """Draw a hand-drawn stylized red X with ink jitter over a hit."""
         left, top, right, bottom = self._cell_box(coordinate)
         tile = right - left
-        inset = tile * 0.17
-        x1 = left + inset
-        x2 = right - inset
-        y1 = top + inset
-        y2 = bottom - inset
-        width = max(3.5, tile * 0.125)
+        rng = random.Random(
+            coordinate.row * 41 + coordinate.column * 89 + 5
+        )
+        inset = tile * 0.16
+        jitter = max(1.2, tile * 0.045)
+        x1 = left + inset + rng.uniform(-jitter, jitter)
+        x2 = right - inset + rng.uniform(-jitter, jitter)
+        y1 = top + inset + rng.uniform(-jitter, jitter)
+        y2 = bottom - inset + rng.uniform(-jitter, jitter)
+        x3 = left + inset + rng.uniform(-jitter, jitter)
+        x4 = right - inset + rng.uniform(-jitter, jitter)
+        y3 = bottom - inset + rng.uniform(-jitter, jitter)
+        y4 = top + inset + rng.uniform(-jitter, jitter)
+
+        def stroke_pts(
+            ax: float,
+            ay: float,
+            bx: float,
+            by: float,
+        ) -> list:
+            """Return jittered points for one hand-drawn stroke."""
+            pts = []
+            for i in range(5):
+                t = i / 4.0
+                off = math.sin(t * math.pi) * rng.uniform(-jitter, jitter)
+                pts.extend([
+                    ax + (bx - ax) * t + off,
+                    ay + (by - ay) * t - off * 0.6,
+                ])
+            return pts
+
+        stroke_a = stroke_pts(x1, y1, x2, y2)
+        stroke_b = stroke_pts(x3, y3, x4, y4)
+        width = max(3.5, tile * 0.12)
         items = []
         for color, line_width in (
-            (HIT_MARK_SHADOW, width + 2.0),
+            (HIT_MARK_SHADOW, width + 2.2),
             (HIT_MARK_COLOR, width),
         ):
             items.append(
                 self.create_line(
-                    x1,
-                    y1,
-                    x2,
-                    y2,
+                    *stroke_a,
                     fill=color,
                     width=line_width,
                     capstyle=tk.ROUND,
+                    joinstyle=tk.ROUND,
+                    smooth=True,
                     tags="marks",
                 )
             )
             items.append(
                 self.create_line(
-                    x1,
-                    y2,
-                    x2,
-                    y1,
+                    *stroke_b,
                     fill=color,
                     width=line_width,
                     capstyle=tk.ROUND,
+                    joinstyle=tk.ROUND,
+                    smooth=True,
                     tags="marks",
                 )
             )
         self._marks[coordinate] = tuple(items)
         self.tag_raise("marks")
+
+    def _draw_ship_oval(
+        self,
+        cells: Tuple[Coordinate, ...],
+        orientation: Orientation,
+        *,
+        tag: str,
+        seed_val: int,
+    ) -> None:
+        """Draw a filled tilted oval hull extending past cell borders."""
+        if not cells or self._cell <= 1.0:
+            return
+        left1, top1, right1, bottom1 = self._cell_box(cells[0])
+        left2, top2, right2, bottom2 = self._cell_box(cells[-1])
+        box_left = min(left1, left2)
+        box_top = min(top1, top2)
+        box_right = max(right1, right2)
+        box_bottom = max(bottom1, bottom2)
+        pad_long = self._cell * 0.16
+        pad_short = self._cell * 0.08
+        if orientation is Orientation.HORIZONTAL:
+            box_left -= pad_long
+            box_right += pad_long
+            box_top -= pad_short
+            box_bottom += pad_short
+        else:
+            box_top -= pad_long
+            box_bottom += pad_long
+            box_left -= pad_short
+            box_right += pad_short
+        cx = (box_left + box_right) / 2.0
+        cy = (box_top + box_bottom) / 2.0
+        rx = (box_right - box_left) / 2.0
+        ry = (box_bottom - box_top) / 2.0
+        rng = random.Random(seed_val)
+        angle = rng.uniform(-0.085, 0.085)
+        cos_a = math.cos(angle)
+        sin_a = math.sin(angle)
+        points = []
+        steps = 28
+        for i in range(steps):
+            theta = 2.0 * math.pi * i / steps
+            px = rx * math.cos(theta)
+            py = ry * math.sin(theta)
+            points.extend([
+                cx + px * cos_a - py * sin_a,
+                cy + px * sin_a + py * cos_a,
+            ])
+        self.create_polygon(
+            *points,
+            fill=SHIP_COLOR,
+            outline="#1a0b02",
+            width=2,
+            tags=tag,
+        )
+
+    def _draw_all_ships(self) -> None:
+        """Draw filled tilted ovals for all placed ships when visible."""
+        self.delete("ships")
+        if not self._show_ship or self._board is None:
+            return
+        for ship in self._board.ships:
+            seed_val = (
+                ship.start.row * 37
+                + ship.start.column * 73
+                + ship.length * 13
+            )
+            self._draw_ship_oval(
+                ship.cells,
+                ship.orientation,
+                tag="ships",
+                seed_val=seed_val,
+            )
+        self.tag_raise("ships")
+        self.tag_raise("marks")
+        self.tag_raise("labels")
 
     def _refresh_cursor(self) -> None:
         """Use a hand cursor only over an enabled, unlocked cell."""
@@ -891,40 +1194,44 @@ class BoardGrid(NoiseCanvas):
         if self._board is not None:
             state = self._board.cell_state(coordinate)
         self._clear_mark(coordinate)
-        if state is CellState.SHIP:
-            background = SHIP_COLOR if show_ship else WATER_COLOR
-        elif state in (CellState.HIT, CellState.MISS):
-            background = MISS_COLOR
-        else:
-            background = WATER_COLOR
-        self.itemconfigure(item, fill=background, outline="")
+        is_miss = state in (CellState.HIT, CellState.MISS)
+        background = MISS_COLOR if is_miss else WATER_COLOR
+        self.itemconfigure(item, fill=background, outline="#241205")
+        self._draw_cell_noise(coordinate, is_miss=is_miss)
         if state is CellState.HIT:
             self._draw_hit_mark(coordinate)
+        self.tag_raise("ships")
+        self.tag_raise("marks")
+        self.tag_raise("labels")
 
     def show_preview(self, preview: PlacementPreview) -> None:
-        """Update only the cells changed by the pending placement preview."""
+        """Draw the pending ship preview as a tilted oval."""
         new_cells = tuple(
             coordinate
             for coordinate in preview.cells
             if coordinate in self._cells
         )
-        old_cells = self._preview_cells
-        old_set = set(old_cells)
-        new_set = set(new_cells)
-        for coordinate in old_cells:
-            if coordinate not in new_set:
-                self._paint(coordinate)
-        for coordinate in new_cells:
-            if coordinate not in old_set:
-                item = self._cells[coordinate]
-                self._clear_mark(coordinate)
-                self.itemconfigure(item, fill=PREVIEW_VALID, outline="")
+        self.delete("preview")
+        if new_cells:
+            seed_val = (
+                new_cells[0].row * 37
+                + new_cells[0].column * 73
+                + len(new_cells) * 13
+            )
+            self._draw_ship_oval(
+                new_cells,
+                preview.orientation,
+                tag="preview",
+                seed_val=seed_val,
+            )
+            self.tag_raise("preview")
+            self.tag_raise("marks")
+            self.tag_raise("labels")
         self._preview_cells = new_cells
 
     def clear_preview(self) -> None:
-        """Restore preview cells to the underlying board colors."""
-        for coordinate in self._preview_cells:
-            self._paint(coordinate)
+        """Remove the pending ship preview oval."""
+        self.delete("preview")
         self._preview_cells = ()
 
 
@@ -934,12 +1241,15 @@ class BattleshipApp(tk.Tk):
     def __init__(self) -> None:
         """Create the window, sessions and all screens."""
         super().__init__()
-        self.title("Battleships — Phase 4")
-        self.geometry("780x860")
-        self.minsize(700, 780)
+        self.title("Battleships")
+        self.geometry("940x880")
+        self.minsize(820, 760)
         self.configure(bg=WINDOW_BG)
 
-        self._session = PlacementSession()
+        self._player_names: Tuple[str, str] = ("Player A", "Player B")
+        self._player1_var = tk.StringVar(value=self._player_names[0])
+        self._player2_var = tk.StringVar(value=self._player_names[1])
+        self._session = PlacementSession(self._player_names)
         self._player_var = tk.StringVar()
         self._cells_var = tk.StringVar()
         self._hover_coordinate: Optional[Coordinate] = None
@@ -947,6 +1257,7 @@ class BattleshipApp(tk.Tk):
         self._board_views: Dict[str, BoardGrid] = {}
         self._hide_button: Optional[RoundedButton] = None
         self._orientation_button: Optional[RoundedButton] = None
+        self._placement_menu_button: Optional[RoundedButton] = None
         self._privacy_button: Optional[RoundedButton] = None
         self._complete_title_item: Optional[int] = None
         self._firing: Optional[FiringSession] = None
@@ -961,32 +1272,50 @@ class BattleshipApp(tk.Tk):
         self._menu_rule_item: Optional[int] = None
         self._menu_footer_item: Optional[int] = None
         self._options_title_item: Optional[int] = None
-        self._options_rules_item: Optional[int] = None
+        self._options_rule_lines: list = []
+        self._options_control_lines: list = []
+        self._options_p1_label: Optional[int] = None
+        self._options_p2_label: Optional[int] = None
+        self._player1_entry: Optional[tk.Entry] = None
+        self._player2_entry: Optional[tk.Entry] = None
         self._fullscreen_button: Optional[RoundedButton] = None
         self._fullscreen = False
         self._winner_dialog: Optional[tk.Toplevel] = None
         self._winner_restart_button: Optional[RoundedButton] = None
         self._winner_quit_button: Optional[RoundedButton] = None
+        self._fleet_canvas: Optional[NoiseCanvas] = None
+        self._strike_offsets: Dict[Tuple[str, int], Tuple[int, int]] = {}
+        self._strike_rng = random.Random()
         self._hide_button_visible = False
         self._complete_title_offset = 85
-        self._board_top = 96
-        self._fire_board_top = 96
+        self._board_top = 104
+        self._fire_board_top = 104
 
         self._build_ui()
-        self.bind("<r>", self._handle_rotate_key)
-        self.bind("<R>", self._handle_rotate_key)
-        self.bind("<Return>", self._handle_enter_key)
-        self.bind("<KP_Enter>", self._handle_enter_key)
-        self.bind("<F11>", self._handle_fullscreen_key)
-        self.bind("<Escape>", self._handle_escape_key)
+        self.bind_all("<r>", self._handle_rotate_key)
+        self.bind_all("<R>", self._handle_rotate_key)
+        self.bind_all("<Return>", self._handle_enter_key)
+        self.bind_all("<KP_Enter>", self._handle_enter_key)
+        self.bind_all("<Shift_L>", self._handle_prev_ship_key)
+        self.bind_all("<Shift_R>", self._handle_prev_ship_key)
+        self.bind_all("<Control_L>", self._handle_next_ship_key)
+        self.bind_all("<Control_R>", self._handle_next_ship_key)
+        for index in range(1, 6):
+            self.bind_all(
+                f"<Key-{index}>",
+                lambda _e, idx=index - 1: self._handle_number_ship_key(idx),
+            )
+        self.bind_all("<F11>", self._handle_fullscreen_key)
+        self.bind_all("<Escape>", self._handle_escape_key)
         self._show_menu()
 
     def _build_ui(self) -> None:
-        """Build the noisy background, header and switchable screens."""
+        """Build the wooden table background, header and switchable screens."""
         self._background = NoiseCanvas(
             self,
             WINDOW_BG,
             BACKGROUND_NOISE,
+            texture="wood",
         )
         self._background.pack(fill="both", expand=True)
         self._screen_container = self._background
@@ -994,7 +1323,7 @@ class BattleshipApp(tk.Tk):
         self._header = PaperCanvas(self._background)
         self._header.create_text(
             18,
-            12,
+            20,
             text="BATTLESHIPS",
             anchor="nw",
             fill=HEADER_FG,
@@ -1003,8 +1332,8 @@ class BattleshipApp(tk.Tk):
         )
         self._header.create_text(
             18,
-            52,
-            text="Phase 4 — Sink the enemy ship to win",
+            62,
+            text="Hide your ship. Hunt the enemy.",
             anchor="nw",
             fill=HEADER_FG,
             font=SUBTITLE_FONT,
@@ -1116,18 +1445,18 @@ class BattleshipApp(tk.Tk):
         exit_button.configure(font=MENU_BUTTON_FONT, padx=42, pady=10)
         start_height = start.winfo_reqheight()
         spacing = 12
-        start.place(relx=0.5, rely=0.5, anchor="center", y=8)
+        start.place(relx=0.5, rely=0.53, anchor="center", y=0)
         options.place(
             relx=0.5,
-            rely=0.5,
+            rely=0.53,
             anchor="center",
-            y=8 + start_height + spacing,
+            y=start_height + spacing,
         )
         exit_button.place(
             relx=0.5,
-            rely=0.5,
+            rely=0.53,
             anchor="center",
-            y=8 + 2 * (start_height + spacing),
+            y=2 * (start_height + spacing),
         )
         screen.bind("<Configure>", self._on_menu_configure, add="+")
         return screen
@@ -1148,15 +1477,15 @@ class BattleshipApp(tk.Tk):
             self._menu_screen.coords(
                 self._menu_subtitle_item,
                 center_x,
-                title_y + 48,
+                title_y + 56,
             )
         if self._menu_rule_item is not None:
             self._menu_screen.coords(
                 self._menu_rule_item,
-                center_x - 110,
-                title_y + 78,
-                center_x + 110,
-                title_y + 78,
+                center_x - 140,
+                title_y + 90,
+                center_x + 140,
+                title_y + 90,
             )
         if self._menu_footer_item is not None:
             self._menu_screen.coords(
@@ -1167,11 +1496,11 @@ class BattleshipApp(tk.Tk):
         self._menu_screen.tag_raise("content")
 
     def _build_options_screen(self) -> PaperCanvas:
-        """Build a small options screen with a display toggle and rules."""
+        """Build the options screen with display, names and controls."""
         screen = PaperCanvas(self._background)
         self._options_title_item = screen.create_text(
             0,
-            56,
+            48,
             text="OPTIONS",
             anchor="center",
             fill=HEADER_FG,
@@ -1185,48 +1514,148 @@ class BattleshipApp(tk.Tk):
         )
         self._fullscreen_button.place(
             relx=0.5,
-            rely=0.44,
+            rely=0.17,
             anchor="center",
         )
-        self._options_rules_item = screen.create_text(
+        self._options_p1_label = screen.create_text(
             0,
             0,
-            text=(
-                "Each player hides one ship on a 10 × 10 board.\n"
-                "Players alternate shots. Sink the enemy ship to win."
-            ),
-            anchor="center",
-            justify="center",
-            width=520,
+            text="PLAYER 1:",
+            anchor="e",
             fill=TEXT_FG,
             font=BODY_FONT,
             tags="content",
         )
+        self._options_p2_label = screen.create_text(
+            0,
+            0,
+            text="PLAYER 2:",
+            anchor="e",
+            fill=TEXT_FG,
+            font=BODY_FONT,
+            tags="content",
+        )
+        entry_style = {
+            "bg": CARD_BG,
+            "fg": HEADER_FG,
+            "insertbackground": HEADER_FG,
+            "font": BODY_FONT,
+            "bd": 0,
+            "highlightthickness": 2,
+            "highlightbackground": GRID_LINE,
+            "highlightcolor": HEADER_FG,
+            "width": 16,
+        }
+        self._player1_entry = tk.Entry(
+            screen,
+            textvariable=self._player1_var,
+            **entry_style,
+        )
+        self._player2_entry = tk.Entry(
+            screen,
+            textvariable=self._player2_var,
+            **entry_style,
+        )
+        rule_texts = (
+            "Each player hides 5 ships on a 10 x 10 board.",
+            "Players alternate shots.",
+            "Sink the entire enemy fleet to win.",
+        )
+        self._options_rule_lines = [
+            screen.create_text(
+                0,
+                0,
+                text=line,
+                anchor="center",
+                fill=TEXT_FG,
+                font=BODY_FONT,
+                tags="content",
+            )
+            for line in rule_texts
+        ]
+        control_texts = (
+            "CONTROLS (READ-ONLY)",
+            "R : Rotate ship",
+            "Shift / Ctrl / 1-5 : Select ship",
+            "Enter : Next player / Ready",
+            "F11 / Esc : Fullscreen / Exit",
+        )
+        self._options_control_lines = [
+            screen.create_text(
+                0,
+                0,
+                text=line,
+                anchor="center",
+                fill=HEADER_FG if idx == 0 else MUTED_FG,
+                font=BODY_FONT if idx == 0 else SMALL_FONT,
+                tags="content",
+            )
+            for idx, line in enumerate(control_texts)
+        ]
         back = self._make_button(
             screen,
             "Back",
-            self._show_menu,
+            self._leave_options,
             secondary=True,
         )
-        back.place(relx=0.5, rely=0.82, anchor="center")
+        back.place(relx=0.5, rely=0.90, anchor="center")
         screen.bind("<Configure>", self._on_options_configure, add="+")
         return screen
 
     def _on_options_configure(self, event: tk.Event) -> None:
-        """Center the options title and rules text."""
+        """Center the options title, names, rules and controls cleanly."""
         width = max(event.width, 1)
         height = max(event.height, 1)
+        center_x = width / 2.0
         if self._options_title_item is not None:
             self._options_screen.coords(
                 self._options_title_item,
-                width / 2.0,
-                56,
+                center_x,
+                44,
             )
-        if self._options_rules_item is not None:
+        names_y1 = height * 0.27
+        names_y2 = names_y1 + 40
+        if self._options_p1_label is not None:
             self._options_screen.coords(
-                self._options_rules_item,
-                width / 2.0,
-                height * 0.62,
+                self._options_p1_label,
+                center_x - 16,
+                names_y1,
+            )
+        if self._options_p2_label is not None:
+            self._options_screen.coords(
+                self._options_p2_label,
+                center_x - 16,
+                names_y2,
+            )
+        if self._player1_entry is not None:
+            self._player1_entry.place(
+                x=center_x,
+                y=names_y1,
+                anchor="w",
+            )
+        if self._player2_entry is not None:
+            self._player2_entry.place(
+                x=center_x,
+                y=names_y2,
+                anchor="w",
+            )
+        rules_start_y = max(names_y2 + 52, height * 0.44)
+        for idx, item in enumerate(self._options_rule_lines):
+            self._options_screen.coords(
+                item,
+                center_x,
+                rules_start_y + idx * 30,
+            )
+        controls_start_y = max(
+            rules_start_y + len(self._options_rule_lines) * 30 + 32,
+            height * 0.64,
+        )
+        for idx, item in enumerate(self._options_control_lines):
+            extra = 12 if idx > 0 else 0
+            self._options_screen.coords(
+                item,
+                center_x,
+                controls_start_y + idx * 28 + extra,
             )
         self._options_screen.tag_raise("content")
 
@@ -1272,14 +1701,38 @@ class BattleshipApp(tk.Tk):
             self._toggle_orientation,
             secondary=True,
         )
+        self._orientation_button.configure(padx=8, pady=6)
+        self._placement_menu_button = self._make_button(
+            screen,
+            "Main Menu",
+            self._show_menu,
+            secondary=True,
+        )
+        self._placement_menu_button.configure(padx=8, pady=6)
         self._hide_button = self._make_button(
             screen,
-            "Hide screen / Next player",
+            "Next",
             self._hide_board,
         )
         self._place_hide_button()
 
-        self._board_host = NoiseCanvas(screen, CARD_BG, NOISE_COLOR)
+        self._board_host = NoiseCanvas(
+            screen,
+            CARD_BG,
+            NOISE_COLOR,
+            texture="paper",
+        )
+        self._fleet_canvas = NoiseCanvas(
+            screen,
+            CARD_BG,
+            NOISE_COLOR,
+            texture="paper",
+        )
+        self._fleet_canvas.bind(
+            "<Button-1>",
+            self._on_fleet_list_click,
+            add="+",
+        )
         screen.bind(
             "<Configure>",
             self._on_placement_screen_configure,
@@ -1302,44 +1755,55 @@ class BattleshipApp(tk.Tk):
         return screen
 
     def _on_placement_screen_configure(self, event: tk.Event) -> None:
-        """Resize the board host and keep controls positioned."""
+        """Resize the board host, left fleet panel and placement buttons."""
         width = max(event.width, 1)
         height = max(event.height, 1)
+        left_x = 18
+        panel_width = FLEET_PANEL_WIDTH
+        if self._fleet_canvas is not None:
+            self._fleet_canvas.place(
+                x=left_x,
+                y=self._board_top,
+                width=panel_width,
+                height=max(height - self._board_top - 106, 1),
+            )
+            self._draw_fleet_list()
+        board_x = left_x + panel_width + 12
         self._board_host.place(
-            x=18,
+            x=board_x,
             y=self._board_top,
-            width=max(width - 36, 1),
+            width=max(width - board_x - 18, 1),
             height=max(height - self._board_top - 16, 1),
         )
         self._place_hide_button()
 
     def _place_hide_button(self) -> None:
-        """Position placement actions in the top row, like the firing UI."""
-        if self._orientation_button is None:
+        """Position Rotate/Main Menu on the left and Next on top right."""
+        if self._orientation_button is not None:
+            self._orientation_button.place(
+                x=18,
+                rely=1.0,
+                y=-58,
+                anchor="sw",
+            )
+        if self._placement_menu_button is not None:
+            self._placement_menu_button.place(
+                x=18,
+                rely=1.0,
+                y=-18,
+                anchor="sw",
+            )
+        if self._hide_button is None:
             return
-        if self._hide_button is not None and self._hide_button_visible:
+        if self._hide_button_visible:
             self._hide_button.place(
                 relx=1.0,
                 x=-18,
                 y=14,
                 anchor="ne",
             )
-            hide_width = self._hide_button.winfo_reqwidth()
-            self._orientation_button.place(
-                relx=1.0,
-                x=-18 - hide_width - 10,
-                y=14,
-                anchor="ne",
-            )
         else:
-            if self._hide_button is not None:
-                self._hide_button.place_forget()
-            self._orientation_button.place(
-                relx=1.0,
-                x=-18,
-                y=14,
-                anchor="ne",
-            )
+            self._hide_button.place_forget()
 
     def _build_privacy_screen(self) -> PaperCanvas:
         """Build the handoff screen with only the ready button."""
@@ -1394,12 +1858,12 @@ class BattleshipApp(tk.Tk):
             anchor="center",
             y=-24 + start_height + 10,
         )
-        close = self._make_button(
+        menu_button = self._make_button(
             screen,
-            "Close application",
-            self._exit_app,
+            "Return to main menu",
+            self._show_menu,
         )
-        close.place(
+        menu_button.place(
             relx=0.5,
             rely=0.5,
             anchor="center",
@@ -1458,6 +1922,7 @@ class BattleshipApp(tk.Tk):
             screen,
             CARD_BG,
             NOISE_COLOR,
+            texture="paper",
         )
         self._fire_board_host.bind(
             "<Configure>",
@@ -1612,14 +2077,17 @@ class BattleshipApp(tk.Tk):
                 f"Click a cell on {firing.opponent}'s board to fire."
             )
         elif firing.phase is FiringPhase.HANDOFF and last is not None:
-            turn_text = f"{firing.active_player}'s turn"
+            turn_text = f"Next: {firing.active_player}"
             label = last.target.to_algebraic(firing.board_size)
             if last.result is ShotResult.MISS:
                 result_word = "MISS"
+                detail = f"MISS at {label}!"
+            elif last.result is ShotResult.SUNK:
+                detail = f"SUNK a ship at {label}!"
             else:
-                result_word = "HIT"
+                detail = f"HIT at {label}!"
             status_text = (
-                f"{last.shooter}: {result_word} at {label}! "
+                f"{last.shooter}: {detail} "
                 "Press READY to continue."
             )
         elif firing.phase is FiringPhase.GAME_OVER:
@@ -1633,7 +2101,7 @@ class BattleshipApp(tk.Tk):
             elif last is not None:
                 label = last.target.to_algebraic(firing.board_size)
                 status_text = (
-                    f"{last.shooter} sank {loser}'s ship at {label}!"
+                    f"{last.shooter} sank {loser}'s fleet at {label}!"
                 )
             else:
                 status_text = ""
@@ -1742,6 +2210,28 @@ class BattleshipApp(tk.Tk):
         self._header.place_forget()
         self._show_screen(self._menu_screen)
 
+    def _apply_player_names(self) -> None:
+        """Validate player names from Options and rebind session maps."""
+        raw_one = self._player1_var.get().strip() or "Player A"
+        raw_two = self._player2_var.get().strip() or "Player B"
+        if raw_one == raw_two:
+            raw_two = f"{raw_two} 2"
+        self._player1_var.set(raw_one)
+        self._player2_var.set(raw_two)
+        new_names = (raw_one, raw_two)
+        if new_names != self._player_names:
+            old_board_views = list(self._board_views.values())
+            old_fire_views = list(self._fire_views.values())
+            self._player_names = new_names
+            self._board_views = dict(zip(new_names, old_board_views))
+            self._fire_views = dict(zip(new_names, old_fire_views))
+            self._session = PlacementSession(self._player_names)
+
+    def _leave_options(self) -> None:
+        """Save player names and return to the start menu."""
+        self._apply_player_names()
+        self._show_menu()
+
     def _show_options(self) -> None:
         """Raise the options screen and refresh its toggle label."""
         self._update_fullscreen_button()
@@ -1749,6 +2239,7 @@ class BattleshipApp(tk.Tk):
 
     def _start_game(self) -> None:
         """Start a fresh match from the menu."""
+        self._apply_player_names()
         self._place_header()
         self._restart()
 
@@ -1803,31 +2294,34 @@ class BattleshipApp(tk.Tk):
             font=DIALOG_TITLE_FONT,
             tags="content",
         )
+        winner_shots = self._firing.shots_by_player(winner)
+        loser_shots = self._firing.shots_by_player(loser)
         if self._firing.surrendered_by is not None:
-            message = (
-                f"{self._firing.surrendered_by} surrendered after "
-                f"{self._firing.shots_fired} shots."
+            lines = (
+                f"{self._firing.surrendered_by} surrendered.",
+                f"Shots - {winner}: {winner_shots} | {loser}: {loser_shots}",
             )
         else:
-            message = (
-                f"{winner} sank {loser}'s ship after "
-                f"{self._firing.shots_fired} shots."
+            lines = (
+                f"{winner} sank {loser}'s fleet",
+                f"in {winner_shots} shots.",
             )
+        msg_y = 114
+        for idx, line in enumerate(lines):
+            paper.create_text(
+                DIALOG_WIDTH / 2.0,
+                msg_y + idx * 30,
+                text=line,
+                anchor="center",
+                fill=TEXT_FG,
+                font=STATUS_FONT,
+                tags="content",
+            )
+        sub_y = msg_y + len(lines) * 30 + 18
         paper.create_text(
             DIALOG_WIDTH / 2.0,
-            118,
-            text=message,
-            anchor="center",
-            justify="center",
-            width=DIALOG_WIDTH - 60,
-            fill=TEXT_FG,
-            font=STATUS_FONT,
-            tags="content",
-        )
-        paper.create_text(
-            DIALOG_WIDTH / 2.0,
-            152,
-            text="The sea is yours — for now.",
+            sub_y,
+            text="The sea is yours - for now.",
             anchor="center",
             fill=MUTED_FG,
             font=SMALL_FONT,
@@ -1841,23 +2335,23 @@ class BattleshipApp(tk.Tk):
         restart.place(
             relx=0.5,
             rely=1.0,
-            y=-64,
+            y=-76,
             anchor="center",
         )
-        quit_button = self._make_button(
+        menu_button = self._make_button(
             paper,
-            "Quit",
-            self._exit_app,
+            "Return to main menu",
+            self._show_menu,
             secondary=True,
         )
-        quit_button.place(
+        menu_button.place(
             relx=0.5,
             rely=1.0,
-            y=-20,
+            y=-24,
             anchor="center",
         )
         self._winner_restart_button = restart
-        self._winner_quit_button = quit_button
+        self._winner_quit_button = menu_button
         paper.tag_raise("content")
         dialog.update_idletasks()
         root_x = self.winfo_rootx()
@@ -2008,13 +2502,90 @@ class BattleshipApp(tk.Tk):
         self._hover_coordinate = None
 
         player = self._session.active_player
-        self._player_var.set(f"{player}: Place your ship")
+        self._player_var.set(f"{player}: Place your fleet")
         self._cells_var.set("")
         active_view = self._board_views[player]
         active_view.render(self._session.board, show_ship=True)
         active_view.set_enabled(True)
         self._layout_active_board()
+        self._draw_fleet_list()
         self._show_screen(self._placement_screen)
+
+    def _draw_fleet_list(self) -> None:
+        """Render the left-side fleet list with slanted black strike lines."""
+        canvas = self._fleet_canvas
+        if canvas is None:
+            return
+        canvas.delete("content")
+        canvas.create_text(
+            4,
+            6,
+            text="FLEET",
+            anchor="nw",
+            fill=HEADER_FG,
+            font=PLAYER_FONT,
+            tags="content",
+        )
+        player = self._session.active_player
+        placed = self._session.placed_indices
+        selected = self._session.selected_index
+        row_height = 42
+        start_y = 44
+        panel_width = max(canvas.winfo_width(), FLEET_PANEL_WIDTH)
+        for index, spec in enumerate(self._session.fleet):
+            y_top = start_y + index * row_height
+            y_mid = y_top + 16
+            is_placed = index in placed
+            is_selected = index == selected and not is_placed
+            prefix = "> " if is_selected else "  "
+            label = f"{prefix}{spec.name} ({spec.length})"
+            color = MUTED_FG if is_placed else HEADER_FG
+            text_id = canvas.create_text(
+                4,
+                y_mid,
+                text=label,
+                anchor="w",
+                fill=color,
+                font=CELL_FONT,
+                tags=("content", f"fleet_{index}"),
+            )
+            if is_placed:
+                bbox = canvas.bbox(text_id)
+                if bbox is not None:
+                    x1, y1, x2, y2 = bbox
+                    pad_x = 4
+                    key = (player, index)
+                    if key not in self._strike_offsets:
+                        self._strike_offsets[key] = (
+                            self._strike_rng.randint(-5, 5),
+                            self._strike_rng.randint(-5, 5),
+                        )
+                    dy1, dy2 = self._strike_offsets[key]
+                    mid_y = (y1 + y2) / 2.0
+                    canvas.create_line(
+                        max(x1 - pad_x, 2),
+                        mid_y + dy1,
+                        min(x2 + pad_x, panel_width - 4),
+                        mid_y + dy2,
+                        fill=STRIKE_COLOR,
+                        width=2,
+                        tags="content",
+                    )
+        canvas.tag_raise("content")
+
+    def _on_fleet_list_click(self, event: tk.Event) -> None:
+        """Select an unplaced ship when clicked in the left-side list."""
+        if self._session.phase is not PlacementPhase.PLACING:
+            return
+        index = (event.y - 44) // 42
+        if 0 <= index < len(self._session.fleet):
+            try:
+                self._session.select_ship(index)
+            except BattleshipError:
+                return
+            self._draw_fleet_list()
+            if self._hover_coordinate is not None:
+                self._show_hover_preview(self._hover_coordinate)
 
     def _on_cell_enter(self, coordinate: Coordinate) -> None:
         """Show the placement preview under the pointer."""
@@ -2045,32 +2616,39 @@ class BattleshipApp(tk.Tk):
             return
 
         self._hover_coordinate = None
+        placed_index = None
+        for idx in range(len(self._session.fleet)):
+            if idx in self._session.placed_indices and (
+                self._session.active_player,
+                idx,
+            ) not in self._strike_offsets:
+                placed_index = idx
+                break
+        if placed_index is not None:
+            key = (self._session.active_player, placed_index)
+            self._strike_offsets[key] = (
+                self._strike_rng.randint(-5, 5),
+                self._strike_rng.randint(-5, 5),
+            )
         active_view = self._active_view()
         active_view.clear_preview()
         active_view.render(self._session.board, show_ship=True)
-        active_view.set_enabled(False)
         self._cells_var.set(self._format_cells(ship.cells))
-        if self._orientation_button is not None:
-            self._orientation_button.configure(state=tk.DISABLED)
-        if self._hide_button is not None:
-            if self._session.active_player == self._session.players[0]:
-                text = "Hide screen / Next player"
-            else:
-                text = "Next Step"
-            self._hide_button.configure(text=text)
-            self._hide_button_visible = True
-            self._place_hide_button()
+        self._draw_fleet_list()
+        if self._session.phase is PlacementPhase.PLACED:
+            active_view.set_enabled(False)
+            if self._orientation_button is not None:
+                self._orientation_button.configure(state=tk.DISABLED)
+            if self._hide_button is not None:
+                self._hide_button.configure(text="Next")
+                self._hide_button_visible = True
+                self._place_hide_button()
 
     def _update_orientation_button(self) -> None:
-        """Show the current ship orientation on the Rotate button."""
+        """Keep the Rotate button label clean without orientation suffix."""
         if self._orientation_button is None:
             return
-        suffix = (
-            "H"
-            if self._session.orientation is Orientation.HORIZONTAL
-            else "V"
-        )
-        self._orientation_button.configure(text=f"Rotate [R] ({suffix})")
+        self._orientation_button.configure(text="Rotate [R]")
 
     def _toggle_orientation(self) -> None:
         """Rotate the pending ship and refresh an active preview."""
@@ -2086,15 +2664,25 @@ class BattleshipApp(tk.Tk):
             self._active_view().clear_preview()
             self._cells_var.set("")
 
+    def _editing_text_input(self) -> bool:
+        """Return whether focus is currently inside a text Entry widget."""
+        try:
+            return isinstance(self.focus_get(), tk.Entry)
+        except tk.TclError:
+            return False
+
     def _handle_rotate_key(self, _event: tk.Event) -> None:
         """Rotate the ship when R is pressed on the placement screen."""
-        if self._current_screen is not self._placement_screen:
+        if (
+            self._editing_text_input()
+            or self._current_screen is not self._placement_screen
+        ):
             return
         self._toggle_orientation()
 
     def _handle_enter_key(self, _event: tk.Event) -> None:
         """Advance handoff and transition screens when Enter is pressed."""
-        if self._winner_dialog is not None:
+        if self._winner_dialog is not None or self._editing_text_input():
             return
         if (
             self._current_screen is self._placement_screen
@@ -2117,6 +2705,57 @@ class BattleshipApp(tk.Tk):
             and self._firing.phase is FiringPhase.HANDOFF
         ):
             self._begin_next_firing_turn()
+
+    def _select_ship_index(self, index: int) -> None:
+        """Select an unplaced ship by index and refresh UI."""
+        if (
+            self._editing_text_input()
+            or self._current_screen is not self._placement_screen
+            or self._session.phase is not PlacementPhase.PLACING
+        ):
+            return
+        try:
+            self._session.select_ship(index)
+        except BattleshipError:
+            return
+        self._draw_fleet_list()
+        if self._hover_coordinate is not None:
+            self._show_hover_preview(self._hover_coordinate)
+
+    def _cycle_ship(self, delta: int) -> None:
+        """Move selection to the previous (-1) or next (+1) unplaced ship."""
+        if (
+            self._editing_text_input()
+            or self._current_screen is not self._placement_screen
+            or self._session.phase is not PlacementPhase.PLACING
+        ):
+            return
+        unplaced = [
+            idx
+            for idx in range(len(self._session.fleet))
+            if idx not in self._session.placed_indices
+        ]
+        if not unplaced:
+            return
+        current = self._session.selected_index
+        if current in unplaced:
+            pos = unplaced.index(current)
+            target = unplaced[(pos + delta) % len(unplaced)]
+        else:
+            target = unplaced[0]
+        self._select_ship_index(target)
+
+    def _handle_prev_ship_key(self, _event: tk.Event) -> None:
+        """Select the previous unplaced ship when Shift is pressed."""
+        self._cycle_ship(-1)
+
+    def _handle_next_ship_key(self, _event: tk.Event) -> None:
+        """Select the next unplaced ship when Control is pressed."""
+        self._cycle_ship(1)
+
+    def _handle_number_ship_key(self, index: int) -> None:
+        """Select ship 1-5 when its number key is pressed."""
+        self._select_ship_index(index)
 
     def _hide_board(self) -> None:
         """Hide the board and advance to the privacy or completion screen."""
@@ -2166,6 +2805,7 @@ class BattleshipApp(tk.Tk):
         self._close_winner_dialog()
         self._cancel_leave_job()
         self._session.reset()
+        self._strike_offsets.clear()
         self._firing = None
         for player, view in self._board_views.items():
             view.render(self._session.game.board(player), show_ship=True)

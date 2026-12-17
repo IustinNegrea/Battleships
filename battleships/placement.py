@@ -10,16 +10,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Tuple
+from typing import FrozenSet, Optional, Sequence, Set, Tuple
 
 from .board import Board
 from .errors import InvalidPlacementError
 from .game import BattleshipGame
 from .models import (
     DEFAULT_BOARD_SIZE,
-    DEFAULT_SHIP_LENGTH,
+    DEFAULT_FLEET,
     Coordinate,
     CoordinateLike,
+    FleetShip,
     Orientation,
     Ship,
     coerce_coordinate,
@@ -75,13 +76,26 @@ class PlacementSession:
         player_names: Tuple[str, str] = DEFAULT_PLACEMENT_PLAYERS,
         *,
         board_size: int = DEFAULT_BOARD_SIZE,
-        ship_length: int = DEFAULT_SHIP_LENGTH,
+        ship_length: Optional[int] = None,
+        fleet: Optional[Sequence[FleetShip]] = None,
     ) -> None:
         """Create an empty game and start with the first player."""
+        if ship_length is not None and fleet is not None:
+            raise ValueError("Provide either ship_length or fleet, not both.")
+        if fleet is not None:
+            resolved_fleet = tuple(fleet)
+        elif ship_length is not None:
+            resolved_fleet = (FleetShip("Ship", ship_length),)
+        else:
+            resolved_fleet = DEFAULT_FLEET
+        if not resolved_fleet:
+            raise ValueError("fleet must not be empty.")
+        self._fleet: Tuple[FleetShip, ...] = resolved_fleet
+        lengths = tuple(item.length for item in resolved_fleet)
         self._game = BattleshipGame(
             player_names,
             board_size=board_size,
-            ship_length=ship_length,
+            ship_lengths=lengths,
         )
         self._players = self._game.players
         self._board_size = self._game.board_size
@@ -89,6 +103,8 @@ class PlacementSession:
         self._active_index = 0
         self._phase = PlacementPhase.PLACING
         self._orientation = Orientation.HORIZONTAL
+        self._placed_indices: Set[int] = set()
+        self._selected_index: Optional[int] = 0
 
     @property
     def game(self) -> BattleshipGame:
@@ -107,8 +123,45 @@ class PlacementSession:
 
     @property
     def ship_length(self) -> int:
-        """Fixed length of each ship."""
+        """Length of the currently selected ship, or the first fleet ship."""
+        selected = self.selected_ship
+        if selected is not None:
+            return selected.length
         return self._ship_length
+
+    @property
+    def fleet(self) -> Tuple[FleetShip, ...]:
+        """Ordered fleet specification for each player."""
+        return self._fleet
+
+    @property
+    def placed_indices(self) -> FrozenSet[int]:
+        """Fleet indices already placed by the active player."""
+        return frozenset(self._placed_indices)
+
+    @property
+    def selected_index(self) -> Optional[int]:
+        """Index in :attr:`fleet` of the ship currently being placed."""
+        return self._selected_index
+
+    @property
+    def selected_ship(self) -> Optional[FleetShip]:
+        """Fleet specification of the ship currently being placed."""
+        if self._selected_index is None:
+            return None
+        return self._fleet[self._selected_index]
+
+    def select_ship(self, index: int) -> FleetShip:
+        """Select an unplaced ship from the active player's fleet."""
+        self._require_phase(PlacementPhase.PLACING, "select a ship")
+        if index < 0 or index >= len(self._fleet):
+            raise InvalidPlacementError(f"Invalid ship index {index}.")
+        if index in self._placed_indices:
+            raise InvalidPlacementError(
+                f"{self._fleet[index].name} has already been placed."
+            )
+        self._selected_index = index
+        return self._fleet[index]
 
     @property
     def phase(self) -> PlacementPhase:
@@ -182,19 +235,23 @@ class PlacementSession:
             "preview a ship placement",
         )
         coordinate = coerce_coordinate(start, self._board_size)
+        selected = self.selected_ship
+        target_length = (
+            selected.length if selected is not None else self._ship_length
+        )
         candidate = Ship(
             coordinate,
             self._orientation,
-            self._ship_length,
+            target_length,
         )
         board = self.board
         reason = ""
-        if board.has_ship:
-            reason = "This board already has a ship."
+        if board.has_all_ships or selected is None:
+            reason = "All ships in the fleet have already been placed."
         elif any(not board.is_inside(cell) for cell in candidate.cells):
             label = coordinate.to_algebraic(self._board_size)
             reason = (
-                f"A {self._ship_length}-cell "
+                f"A {target_length}-cell "
                 f"{self._orientation.value} ship starting at {label} "
                 f"does not fit on the {self._board_size}x"
                 f"{self._board_size} board."
@@ -210,7 +267,7 @@ class PlacementSession:
         )
 
     def place(self, start: CoordinateLike) -> Ship:
-        """Place the active player's ship and enter the PLACED phase.
+        """Place the selected ship and advance to the next unplaced ship.
 
         Args:
             start: Start cell in any accepted coordinate form.
@@ -226,14 +283,26 @@ class PlacementSession:
         """
         self._require_phase(PlacementPhase.PLACING, "place a ship")
         preview = self.preview(start)
-        if not preview.is_valid:
+        if not preview.is_valid or self._selected_index is None:
             raise InvalidPlacementError(preview.reason)
         ship = self._game.place_ship(
             self.active_player,
             preview.start,
             preview.orientation,
+            length=self._fleet[self._selected_index].length,
         )
-        self._phase = PlacementPhase.PLACED
+        self._placed_indices.add(self._selected_index)
+        next_index = next(
+            (
+                index
+                for index in range(len(self._fleet))
+                if index not in self._placed_indices
+            ),
+            None,
+        )
+        self._selected_index = next_index
+        if next_index is None:
+            self._phase = PlacementPhase.PLACED
         return ship
 
     def toggle_orientation(self) -> Orientation:
@@ -289,15 +358,20 @@ class PlacementSession:
         self._active_index = 1
         self._phase = PlacementPhase.PLACING
         self._orientation = Orientation.HORIZONTAL
+        self._placed_indices.clear()
+        self._selected_index = 0
         return self.active_player
 
     def reset(self) -> None:
         """Return to Player A with two fresh, empty boards."""
+        lengths = tuple(item.length for item in self._fleet)
         self._game = BattleshipGame(
             self._players,
             board_size=self._board_size,
-            ship_length=self._ship_length,
+            ship_lengths=lengths,
         )
         self._active_index = 0
         self._phase = PlacementPhase.PLACING
         self._orientation = Orientation.HORIZONTAL
+        self._placed_indices.clear()
+        self._selected_index = 0

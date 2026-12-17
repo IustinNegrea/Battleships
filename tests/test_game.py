@@ -26,7 +26,8 @@ class GameSetupTests(unittest.TestCase):
         game = BattleshipGame()
         self.assertEqual(game.players, ("Player 1", "Player 2"))
         self.assertEqual(game.board_size, 10)
-        self.assertEqual(game.ship_length, 3)
+        self.assertEqual(game.ship_length, 5)
+        self.assertEqual(game.ship_lengths, (5, 4, 3, 3, 2))
         self.assertEqual(set(game.boards), {"Player 1", "Player 2"})
         self.assertFalse(game.is_ready)
         self.assertFalse(game.is_game_over)
@@ -141,7 +142,7 @@ class GameFireTests(unittest.TestCase):
 
     def test_cannot_fire_before_both_ships_are_placed(self) -> None:
         """Test that firing is rejected until both ships are placed."""
-        game = BattleshipGame(("Alice", "Bob"), board_size=5)
+        game = BattleshipGame(("Alice", "Bob"), board_size=5, ship_length=3)
         with self.assertRaises(InvalidShotError):
             game.fire("Alice", "A1")
         game.place_ship("Alice", "B2")
@@ -157,7 +158,7 @@ class GameFireTests(unittest.TestCase):
 
     def test_is_game_over_stays_false_until_ready(self) -> None:
         """Test that is_game_over stays false until both ships are placed."""
-        game = BattleshipGame(("Alice", "Bob"), board_size=5)
+        game = BattleshipGame(("Alice", "Bob"), board_size=5, ship_length=3)
         game.place_ship("Alice", "B2")
         self.assertFalse(game.is_ready)
         self.assertFalse(game.is_game_over)
@@ -273,7 +274,7 @@ class GameFireTests(unittest.TestCase):
 
     def test_functional_phase_one_scenario_on_default_board(self) -> None:
         """Test the full Phase 1 scenario on the default board."""
-        game = BattleshipGame()
+        game = BattleshipGame(ship_length=3)
         player_one, player_two = game.players
         game.place_ship(player_one, "B2", "horizontal")
         game.place_ship(player_two, "G7", "vertical")

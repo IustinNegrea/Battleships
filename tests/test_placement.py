@@ -24,7 +24,8 @@ class PlacementSessionSetupTests(unittest.TestCase):
         self.assertEqual(session.active_player, "Player A")
         self.assertEqual(session.next_player, "Player B")
         self.assertEqual(session.board_size, 10)
-        self.assertEqual(session.ship_length, 3)
+        self.assertEqual(session.ship_length, 5)
+        self.assertEqual(len(session.fleet), 5)
         self.assertIs(session.phase, PlacementPhase.PLACING)
         self.assertIs(session.orientation, Orientation.HORIZONTAL)
         self.assertFalse(session.is_complete)
@@ -56,7 +57,7 @@ class PlacementSessionSetupTests(unittest.TestCase):
 
     def test_board_property_tracks_the_active_player(self) -> None:
         """Test that the exposed board belongs to the active player."""
-        session = PlacementSession()
+        session = PlacementSession(ship_length=3)
         self.assertIs(session.board, session.game.board("Player A"))
         session.place("B2")
         session.hide_screen()
@@ -69,7 +70,7 @@ class PlacementPreviewTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Create a fresh session for each preview test."""
-        self.session = PlacementSession()
+        self.session = PlacementSession(ship_length=3)
 
     def test_horizontal_preview_lists_the_expected_cells(self) -> None:
         """Test that a horizontal preview occupies three cells to the right."""
@@ -147,7 +148,7 @@ class PlacementFlowTests(unittest.TestCase):
 
     def setUp(self) -> None:
         """Create a fresh session for each flow test."""
-        self.session = PlacementSession()
+        self.session = PlacementSession(ship_length=3)
 
     def test_first_placement_moves_to_placed_phase(self) -> None:
         """Test that placing Player A's ship enters the PLACED phase."""
@@ -302,6 +303,20 @@ class PlacementFlowTests(unittest.TestCase):
         self.assertFalse(self.session.game.is_ready)
         self.assertFalse(self.session.game.board("Player A").has_ship)
         self.assertFalse(self.session.game.board("Player B").has_ship)
+
+    def test_multi_ship_fleet_selection_and_placement(self) -> None:
+        """Test placing all 5 ships with manual ship selection."""
+        session = PlacementSession()
+        session.select_ship(4)
+        self.assertEqual(session.selected_ship.name, "Destroyer")
+        session.place("A1")
+        self.assertIs(session.phase, PlacementPhase.PLACING)
+        self.assertEqual(session.placed_indices, frozenset({4}))
+        self.assertEqual(session.selected_index, 0)
+        for row, coord in enumerate(("A2", "A3", "A4", "A5"), start=2):
+            session.place(coord)
+        self.assertIs(session.phase, PlacementPhase.PLACED)
+        self.assertEqual(len(session.board.ships), 5)
 
 
 if __name__ == "__main__":

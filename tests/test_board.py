@@ -25,7 +25,8 @@ class BoardSetupTests(unittest.TestCase):
         """Test the default configuration."""
         board = Board()
         self.assertEqual(board.size, 10)
-        self.assertEqual(board.ship_length, 3)
+        self.assertEqual(board.ship_length, 5)
+        self.assertEqual(board.ship_lengths, (5, 4, 3, 3, 2))
         self.assertIsNone(board.ship)
         self.assertFalse(board.has_ship)
         self.assertFalse(board.is_sunk)
@@ -52,11 +53,25 @@ class BoardSetupTests(unittest.TestCase):
 
     def test_render_empty_board(self) -> None:
         """Test rendering an empty board."""
-        board = Board()
+        board = Board(ship_length=3)
         lines = board.render().splitlines()
         self.assertEqual(lines[0], "   A B C D E F G H I J")
         self.assertEqual(lines[1], " 1 . . . . . . . . . .")
         self.assertEqual(len(lines), 11)
+
+    def test_fleet_overlap_and_individual_sinking(self) -> None:
+        """Test multi-ship fleet placement, overlap rejection and sinking."""
+        board = Board(size=10, ship_lengths=(3, 2))
+        first = board.place_ship("A1", "horizontal", length=3)
+        with self.assertRaises(InvalidPlacementError):
+            board.place_ship("B1", "vertical", length=2)
+        second = board.place_ship("A3", "horizontal", length=2)
+        self.assertTrue(board.has_all_ships)
+        self.assertIs(board.receive_shot("A3"), ShotResult.HIT)
+        self.assertIs(board.receive_shot("B3"), ShotResult.SUNK)
+        self.assertTrue(board.is_ship_sunk(second))
+        self.assertFalse(board.is_ship_sunk(first))
+        self.assertFalse(board.is_sunk)
 
 
 class BoardPlacementTests(unittest.TestCase):

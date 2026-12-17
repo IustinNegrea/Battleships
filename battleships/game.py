@@ -49,12 +49,17 @@ class BattleshipGame:
         player_names: Sequence[str] = DEFAULT_PLAYER_NAMES,
         *,
         board_size: int = DEFAULT_BOARD_SIZE,
-        ship_length: int = DEFAULT_SHIP_LENGTH,
+        ship_length: Optional[int] = None,
+        ship_lengths: Optional[Sequence[int]] = None,
     ) -> None:
         """Create the two boards and validate the shared configuration."""
         names = self._normalize_player_names(player_names)
         boards = {
-            name: Board(size=board_size, ship_length=ship_length)
+            name: Board(
+                size=board_size,
+                ship_length=ship_length,
+                ship_lengths=ship_lengths,
+            )
             for name in names
         }
         self._players: Tuple[str, str] = names
@@ -106,8 +111,13 @@ class BattleshipGame:
 
     @property
     def ship_length(self) -> int:
-        """Fixed length of each player's ship."""
+        """Length of the first ship in each player's fleet."""
         return self._boards[self._players[0]].ship_length
+
+    @property
+    def ship_lengths(self) -> Tuple[int, ...]:
+        """Configured ship lengths for each player's fleet."""
+        return self._boards[self._players[0]].ship_lengths
 
     @property
     def boards(self) -> Mapping[str, Board]:
@@ -163,6 +173,10 @@ class BattleshipGame:
         """
         return self._require_board(player)
 
+    def ships(self, player: str) -> Tuple[Ship, ...]:
+        """Return all ships placed by player."""
+        return self._require_board(player).ships
+
     def ship(self, player: str) -> Optional[Ship]:
         """Return player's ship, or None if it has not been placed.
 
@@ -184,8 +198,10 @@ class BattleshipGame:
         player: str,
         start: CoordinateLike,
         orientation: Union[Orientation, str] = Orientation.HORIZONTAL,
+        *,
+        length: Optional[int] = None,
     ) -> Ship:
-        """Place player's single ship according to the board rules.
+        """Place one ship from player's fleet according to the board rules.
 
         Placement is independent of turn order; either player may place at
         any time before firing starts.
@@ -195,16 +211,21 @@ class BattleshipGame:
             start: Start cell in any form accepted by
                 :meth:`~battleships.board.Board.place_ship`.
             orientation: Orientation in any accepted form.
+            length: Optional length of the ship to place.
 
         Returns:
             The newly placed :class:`~battleships.models.Ship`.
 
         Raises:
             UnknownPlayerError: If player is not part of this game.
-            ShipAlreadyPlacedError: If player already placed a ship.
+            ShipAlreadyPlacedError: If player already placed their fleet.
             InvalidPlacementError: If the placement itself is invalid.
         """
-        return self._require_board(player).place_ship(start, orientation)
+        return self._require_board(player).place_ship(
+            start,
+            orientation,
+            length=length,
+        )
 
     def fire(self, shooter: str, target: CoordinateLike) -> ShotResult:
         """Fire at target on the opponent's board.

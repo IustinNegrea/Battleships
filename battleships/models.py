@@ -17,6 +17,31 @@ from .errors import InvalidCoordinateError
 DEFAULT_BOARD_SIZE = 10
 DEFAULT_SHIP_LENGTH = 3
 
+
+@dataclass(frozen=True)
+class FleetShip:
+    """Specification of one ship in a player's fleet.
+
+    Attributes:
+        name: Human-readable ship class name.
+        length: Number of contiguous cells the ship occupies.
+    """
+
+    name: str
+    length: int
+
+
+DEFAULT_FLEET: Tuple[FleetShip, ...] = (
+    FleetShip("Carrier", 5),
+    FleetShip("Battleship", 4),
+    FleetShip("Cruiser", 3),
+    FleetShip("Submarine", 3),
+    FleetShip("Destroyer", 2),
+)
+DEFAULT_SHIP_LENGTHS: Tuple[int, ...] = tuple(
+    ship.length for ship in DEFAULT_FLEET
+)
+
 _ALGEBRAIC_PATTERN = re.compile(r"^([A-Za-z]+)([1-9][0-9]*)$")
 
 

@@ -21,7 +21,7 @@ from battleships import (
 
 def make_ready_game() -> BattleshipGame:
     """Return a game with A's ship on B2-D2 and B's ship on E5-E7."""
-    game = BattleshipGame(("Player A", "Player B"))
+    game = BattleshipGame(("Player A", "Player B"), ship_length=3)
     game.place_ship("Player A", "B2", "horizontal")
     game.place_ship("Player B", "E5", "vertical")
     return game
@@ -190,6 +190,8 @@ class FiringGameOverTests(unittest.TestCase):
         self.assertEqual(game.winner, "Player A")
         self.assertEqual(session.active_player, "Player A")
         self.assertEqual(session.shots_fired, 5)
+        self.assertEqual(session.shots_by_player("Player A"), 3)
+        self.assertEqual(session.shots_by_player("Player B"), 2)
         outcome = session.last_shot
         self.assertIs(outcome.result, ShotResult.SUNK)
         self.assertEqual(outcome.shooter, "Player A")

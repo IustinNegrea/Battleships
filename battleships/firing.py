@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 from .board import Board
 from .errors import GameOverError, InvalidShotError, UnknownPlayerError
@@ -91,6 +91,10 @@ class FiringSession:
         self._phase = FiringPhase.FIRING
         self._last_shot: Optional[ShotOutcome] = None
         self._shots_fired = 0
+        self._shots_by_player: Dict[str, int] = {
+            first_player: 0,
+            second_player: 0,
+        }
         self._winner: Optional[str] = None
         self._surrendered_by: Optional[str] = None
 
@@ -143,6 +147,16 @@ class FiringSession:
     def shots_fired(self) -> int:
         """Total number of successful shots fired in this session."""
         return self._shots_fired
+
+    def shots_by_player(self, player: str) -> int:
+        """Return the number of shots fired by a specific player."""
+        if player not in self._shots_by_player:
+            first_player, second_player = self._players
+            raise UnknownPlayerError(
+                f"Unknown player {player!r}; expected "
+                f"{first_player!r} or {second_player!r}."
+            )
+        return self._shots_by_player[player]
 
     @property
     def is_firing(self) -> bool:
@@ -220,6 +234,7 @@ class FiringSession:
             next_player=next_player,
         )
         self._shots_fired += 1
+        self._shots_by_player[shooter] += 1
         return result
 
     def begin_turn(self) -> str:

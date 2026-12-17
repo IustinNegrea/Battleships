@@ -8,7 +8,16 @@ the rules reusable from any future CLI or graphical interface.
 from __future__ import annotations
 
 from types import MappingProxyType
-from typing import Dict, FrozenSet, Mapping, Optional, Union
+from typing import (
+    Dict,
+    FrozenSet,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+)
 
 from .errors import (
     DuplicateShotError,
@@ -19,7 +28,7 @@ from .errors import (
 )
 from .models import (
     DEFAULT_BOARD_SIZE,
-    DEFAULT_SHIP_LENGTH,
+    DEFAULT_SHIP_LENGTHS,
     CellState,
     Coordinate,
     CoordinateLike,
@@ -39,34 +48,54 @@ _HIT_SYMBOL = "X"
 
 
 class Board:
-    """One player's board with a single fixed-length ship.
+    """One player's board holding a fleet of ships.
 
     Args:
         size: Width and height of the square grid. Defaults to 10.
-        ship_length: Fixed number of cells occupied by the ship. Defaults to 3.
+        ship_length: Optional single fixed ship length for legacy 1-ship
+            boards. Mutually exclusive with ``ship_lengths``.
+        ship_lengths: Sequence of ship lengths forming the fleet. Defaults
+            to :data:`DEFAULT_SHIP_LENGTHS` ``(5, 4, 3, 3, 2)``.
 
     Raises:
-        ValueError: If the dimensions are not positive integers or if the
-            ship is longer than the board.
+        ValueError: If the dimensions are not positive integers, if
+            ``ship_lengths`` is empty, or if any ship is longer than the
+            board.
     """
 
     def __init__(
         self,
         size: int = DEFAULT_BOARD_SIZE,
-        ship_length: int = DEFAULT_SHIP_LENGTH,
+        ship_length: Optional[int] = None,
+        *,
+        ship_lengths: Optional[Sequence[int]] = None,
     ) -> None:
         """Create an empty board and validate its fixed dimensions."""
         _validate_positive_int(size, "Board size")
-        _validate_positive_int(ship_length, "Ship length")
-        if ship_length > size:
+        if ship_length is not None and ship_lengths is not None:
             raise ValueError(
-                f"Ship length ({ship_length}) cannot exceed board size "
-                f"({size})."
+                "Provide either ship_length or ship_lengths, not both."
             )
+        if ship_lengths is not None:
+            lengths = tuple(ship_lengths)
+            if not lengths:
+                raise ValueError("ship_lengths must not be empty.")
+        elif ship_length is not None:
+            lengths = (ship_length,)
+        else:
+            lengths = DEFAULT_SHIP_LENGTHS
+
+        for length in lengths:
+            _validate_positive_int(length, "Ship length")
+            if length > size:
+                raise ValueError(
+                    f"Ship length ({length}) cannot exceed board size "
+                    f"({size})."
+                )
         self._size = size
-        self._ship_length = ship_length
-        self._ship: Optional[Ship] = None
-        self._ship_cells: FrozenSet[Coordinate] = frozenset()
+        self._ship_lengths: Tuple[int, ...] = lengths
+        self._ships: List[Ship] = []
+        self._ship_cells: Dict[Coordinate, Ship] = {}
         self._shots: Dict[Coordinate, ShotResult] = {}
         self._shots_view: Mapping[Coordinate, ShotResult] = MappingProxyType(
             self._shots
@@ -79,18 +108,48 @@ class Board:
 
     @property
     def ship_length(self) -> int:
-        """Fixed length of this board's ship."""
-        return self._ship_length
+        """Length of the first ship in the configured fleet."""
+        return self._ship_lengths[0]
+
+    @property
+    def ship_lengths(self) -> Tuple[int, ...]:
+        """Configured ship lengths for this board's fleet."""
+        return self._ship_lengths
+
+    @property
+    def ships(self) -> Tuple[Ship, ...]:
+        """All ships placed on this board so far."""
+        return tuple(self._ships)
 
     @property
     def ship(self) -> Optional[Ship]:
-        """The placed ship, or None if placement has not happened yet."""
-        return self._ship
+        """The first placed ship, or None if no ships are placed yet."""
+        return self._ships[0] if self._ships else None
 
     @property
     def has_ship(self) -> bool:
-        """Return whether a ship has been placed on this board."""
-        return self._ship is not None
+        """Return whether the entire fleet has been placed on this board."""
+        return len(self._ships) == len(self._ship_lengths)
+
+    @property
+    def has_all_ships(self) -> bool:
+        """Return whether every ship in the fleet has been placed."""
+        return len(self._ships) == len(self._ship_lengths)
+
+    @property
+    def remaining_lengths(self) -> Tuple[int, ...]:
+        """Lengths of ships from the fleet that are not placed yet."""
+        placed_counts: Dict[int, int] = {}
+        for ship in self._ships:
+            placed_counts[ship.length] = placed_counts.get(ship.length, 0) + 1
+        remaining: List[int] = []
+        for length in self._ship_lengths:
+            count = placed_counts.get(length, 0)
+            if count > 0:
+                placed_counts[length] = count - 1
+            else:
+                remaining.append(length)
+        return tuple(remaining)
 
     @property
     def shots(self) -> Mapping[Coordinate, ShotResult]:
@@ -115,26 +174,30 @@ class Board:
             if result is ShotResult.MISS
         )
 
+    def is_ship_sunk(self, ship: Ship) -> bool:
+        """Return whether all cells of a specific ship have been hit."""
+        return all(cell in self._shots for cell in ship.cells)
+
     @property
     def is_sunk(self) -> bool:
-        """Return whether the ship has been placed and all its cells hit."""
-        if self._ship is None:
+        """Return whether the entire fleet is placed and all ships sunk."""
+        if not self.has_all_ships:
             return False
-        return len(self.hits) == self._ship.length
+        return all(self.is_ship_sunk(ship) for ship in self._ships)
 
     @property
     def remaining_ship_cells(self) -> int:
         """Number of ship cells that have not been hit yet."""
-        if self._ship is None:
-            return 0
-        return self._ship.length - len(self.hits)
+        return len(self._ship_cells) - len(self.hits)
 
     def place_ship(
         self,
         start: CoordinateLike,
         orientation: Union[Orientation, str] = Orientation.HORIZONTAL,
+        *,
+        length: Optional[int] = None,
     ) -> Ship:
-        """Place this board's single ship.
+        """Place one ship from the remaining fleet on this board.
 
         The ship starts at ``start`` and extends rightwards for a horizontal
         orientation or downwards for a vertical orientation.
@@ -145,21 +208,32 @@ class Board:
                 ``"B2"``.
             orientation: An :class:`Orientation` or one of ``"h"``,
                 ``"horizontal"``, ``"v"``, ``"vertical"`` (case-insensitive).
+            length: Optional length of the ship to place. Defaults to the
+                next unplaced length in :attr:`remaining_lengths`.
 
         Returns:
             The newly placed, immutable :class:`Ship`.
 
         Raises:
-            ShipAlreadyPlacedError: If this board already has a ship.
-            InvalidPlacementError: If the start cell or orientation is
-                invalid, or if any part of the ship would lie outside the
-                board.
+            ShipAlreadyPlacedError: If all ships in the fleet are placed.
+            InvalidPlacementError: If the start cell, length or orientation
+                is invalid, or if the ship leaves the board or overlaps an
+                existing ship.
         """
-        if self._ship is not None:
+        remaining = self.remaining_lengths
+        if not remaining:
             raise ShipAlreadyPlacedError(
-                "This board already has a ship; each player may place "
-                "only one."
+                "All ships in the fleet have already been placed."
             )
+        if length is None:
+            target_length = remaining[0]
+        elif length not in remaining:
+            raise InvalidPlacementError(
+                f"No unplaced ship of length {length} remains in the fleet."
+            )
+        else:
+            target_length = length
+
         try:
             start_coordinate = coerce_coordinate(start, self._size)
         except InvalidCoordinateError as exc:
@@ -172,19 +246,24 @@ class Board:
         ship = Ship(
             start_coordinate,
             normalized_orientation,
-            self._ship_length,
+            target_length,
         )
         if any(not self.is_inside(cell) for cell in ship.cells):
             start_label = start_coordinate.to_algebraic(self._size)
             raise InvalidPlacementError(
-                f"A {self._ship_length}-cell "
+                f"A {target_length}-cell "
                 f"{normalized_orientation.value} ship starting at "
                 f"{start_label} does not fit on a "
                 f"{self._size}x{self._size} board."
             )
+        if any(cell in self._ship_cells for cell in ship.cells):
+            raise InvalidPlacementError(
+                "Ship placement overlaps an already placed ship."
+            )
 
-        self._ship = ship
-        self._ship_cells = frozenset(ship.cells)
+        self._ships.append(ship)
+        for cell in ship.cells:
+            self._ship_cells[cell] = ship
         return ship
 
     def receive_shot(self, target: CoordinateLike) -> ShotResult:
@@ -206,9 +285,9 @@ class Board:
             DuplicateShotError: If target was already targeted; the recorded
                 history is left unchanged.
         """
-        if self._ship is None:
+        if not self.has_all_ships:
             raise InvalidShotError(
-                "A ship must be placed before this board can receive shots."
+                "All ships must be placed before this board can receive shots."
             )
         coordinate = coerce_coordinate(target, self._size)
         if coordinate in self._shots:
@@ -217,9 +296,13 @@ class Board:
                 f"Cell {label} has already been targeted on this board."
             )
 
-        if coordinate in self._ship_cells:
-            hits_before = len(self.hits)
-            if hits_before + 1 == self._ship.length:
+        hit_ship = self._ship_cells.get(coordinate)
+        if hit_ship is not None:
+            other_cells_hit = all(
+                cell == coordinate or cell in self._shots
+                for cell in hit_ship.cells
+            )
+            if other_cells_hit:
                 result = ShotResult.SUNK
             else:
                 result = ShotResult.HIT
