@@ -453,7 +453,9 @@ class PaperCanvas(NoiseCanvas):
 
 
 class RoundedButton(tk.Canvas):
-    """Canvas-drawn button with subtly rounded corners."""
+    """Canvas-drawn button with subtly rounded corners and wood texture."""
+
+    _WOOD_TILE_CACHE: Dict[Tuple[str, int, int], ImageTk.PhotoImage] = {}
 
     def __init__(
         self,
@@ -499,12 +501,85 @@ class RoundedButton(tk.Canvas):
         self._surface_tile = (
             surface._tile if surface is not None else None
         )
+        self._wood_tile = self._get_wood_tile(self._base_bg)
+        self._wood_tile_active = self._get_wood_tile(self._active_bg)
         self._update_size()
         self.bind("<Configure>", self._on_configure)
         self.bind("<Enter>", self._on_enter)
         self.bind("<Leave>", self._on_leave)
         self.bind("<ButtonPress-1>", self._on_press)
         self.bind("<ButtonRelease-1>", self._on_release)
+
+    @classmethod
+    def _get_wood_tile(
+        cls,
+        base_color: str,
+        tile_size: int = 128,
+        seed: int = 42,
+    ) -> ImageTk.PhotoImage:
+        """Return a cached wood-texture tile tinted for a button color."""
+        key = (base_color, tile_size, seed)
+        cached = cls._WOOD_TILE_CACHE.get(key)
+        if cached is not None:
+            return cached
+        tile = cls._make_wood_tile(base_color, tile_size, seed)
+        cls._WOOD_TILE_CACHE[key] = tile
+        return tile
+
+    @staticmethod
+    def _hex_to_rgb(color: str) -> Tuple[int, int, int]:
+        """Convert a #rrggbb color string to an RGB tuple."""
+        value = color.lstrip("#")
+        return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16))
+
+    @classmethod
+    def _make_wood_tile(
+        cls,
+        base_color: str,
+        tile_size: int = 128,
+        seed: int = 42,
+    ) -> ImageTk.PhotoImage:
+        """Generate a wood plank tile tinted toward the given base color."""
+        grid = 48
+        rng = random.Random(seed + sum(cls._hex_to_rgb(base_color)))
+        base_r, base_g, base_b = cls._hex_to_rgb(base_color)
+        # Build a small palette around the base color.
+        factors = (0.55, 0.78, 1.0, 1.22, 1.42)
+        palette = []
+        for factor in factors:
+            palette.append(
+                (
+                    max(0, min(255, int(base_r * factor))),
+                    max(0, min(255, int(base_g * factor))),
+                    max(0, min(255, int(base_b * factor))),
+                )
+            )
+        image = Image.new("RGB", (grid, grid))
+        pixels = image.load()
+        plank_height = 24
+        for y in range(grid):
+            plank = y // plank_height
+            local_y = y % plank_height
+            seam_x = (plank * 24 + 11) % grid
+            row_bias = rng.choice((-1, 0, 0, 1))
+            for x in range(grid):
+                if local_y == 0 or x == seam_x:
+                    pixels[x, y] = palette[0]
+                    continue
+                idx = 2 + row_bias
+                if rng.random() < 0.28:
+                    idx += rng.choice((-1, 1))
+                if local_y in (1, plank_height - 1) and rng.random() < 0.6:
+                    idx -= 1
+                idx = max(0, min(len(palette) - 1, idx))
+                pixels[x, y] = palette[idx]
+        for _ in range(5):
+            kx = rng.randrange(grid)
+            ky = rng.randrange(grid)
+            for dx in range(-2, 3):
+                pixels[(kx + dx) % grid, ky] = palette[0]
+        scaled = image.resize((tile_size, tile_size), Image.NEAREST)
+        return ImageTk.PhotoImage(scaled)
 
     def _update_size(self) -> None:
         """Resize the canvas to fit the current text and padding."""
@@ -564,7 +639,7 @@ class RoundedButton(tk.Canvas):
         self._redraw()
 
     def _redraw(self) -> None:
-        """Draw the button surface, rounded body and label."""
+        """Draw the button surface, wood body and label."""
         self.delete("all")
         width = max(self.winfo_width(), self._fixed_width)
         height = max(self.winfo_height(), self._fixed_height)
@@ -576,28 +651,47 @@ class RoundedButton(tk.Canvas):
             fill=self._surface_bg,
             outline="",
         )
-        if self._surface_tile is not None:
-            for y in range(0, height, 64):
-                for x in range(0, width, 64):
-                    self.create_image(
-                        x,
-                        y,
-                        image=self._surface_tile,
-                        anchor="nw",
-                    )
         if self._state == tk.DISABLED:
             fill = self._base_bg
             foreground = DISABLED_FG
+            tile = self._wood_tile
+            border = "#4a2c10"
         elif self._pressed or self._hover:
             fill = self._active_bg
             foreground = self._active_fg
+            tile = self._wood_tile_active
+            border = "#d2b07a"
         else:
             fill = self._base_bg
             foreground = self._base_fg
+            tile = self._wood_tile
+            border = "#8a5f2b"
         self.create_polygon(
             self._rounded_points(width, height, self._radius),
             fill=fill,
             outline="",
+        )
+        tile_size = 128
+        for y in range(0, height, tile_size):
+            for x in range(0, width, tile_size):
+                self.create_image(
+                    x,
+                    y,
+                    image=tile,
+                    anchor="nw",
+                )
+        for polygon in NoiseCanvas._corner_polygons(
+            width, height, self._radius
+        ):
+            self.create_polygon(
+                polygon,
+                fill=self._surface_bg,
+                outline="",
+            )
+        self.create_line(
+            NoiseCanvas._rounded_outline(width, height, self._radius),
+            fill=border,
+            width=1,
         )
         self.create_text(
             width / 2.0,
@@ -607,6 +701,8 @@ class RoundedButton(tk.Canvas):
             font=self._font,
             anchor="center",
         )
+
+    @classmethod
 
     def _on_enter(self, _event: tk.Event) -> None:
         """Highlight the button while the pointer is over it."""
@@ -834,7 +930,7 @@ class BoardGrid(NoiseCanvas):
             if side < 120
             else LABEL_GUTTER
         )
-        cell = (side - gutter) / self._size
+        cell = (side - 2 * gutter) / self._size
         origin_x = (width - side) / 2.0
         origin_y = (height - side) / 2.0
         self._origin_x = origin_x
@@ -1296,6 +1392,7 @@ class BattleshipApp(tk.Tk):
         self.bind_all("<R>", self._handle_rotate_key)
         self.bind_all("<Return>", self._handle_enter_key)
         self.bind_all("<KP_Enter>", self._handle_enter_key)
+        self.bind_all("<space>", self._handle_enter_key)
         self.bind_all("<Shift_L>", self._handle_prev_ship_key)
         self.bind_all("<Shift_R>", self._handle_prev_ship_key)
         self.bind_all("<Control_L>", self._handle_next_ship_key)
@@ -2681,7 +2778,7 @@ class BattleshipApp(tk.Tk):
         self._toggle_orientation()
 
     def _handle_enter_key(self, _event: tk.Event) -> None:
-        """Advance handoff and transition screens when Enter is pressed."""
+        """Advance handoff and transition screens when Enter/Space is pressed."""
         if self._winner_dialog is not None or self._editing_text_input():
             return
         if (
